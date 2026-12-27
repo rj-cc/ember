@@ -1,0 +1,703 @@
+pub mod player_bar;
+pub mod sidebar;
+pub mod theme;
+pub mod topbar;
+pub mod views;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use egui::{ColorImage, TextureHandle, TextureOptions};
+
+use crate::audio::mixer::MixerEvent;
+use crate::audio::AudioEngine;
+use crate::db::{AppSettings, EmberDb, HistoryEntry, UserPlaylist};
+use crate::library::{LibraryWatcher, MusicLibrary};
+use crate::metadata::SUPPORTED_EXTENSIONS;
+use crate::queue::PlayQueue;
+use crate::ui::views::{ViewContext, ViewEvent};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NavPage {
+    Home,
+    Explore,
+    Library,
+    Liked,
+    History,
+    Queue,
+    Settings,
+    FolderPlaylist(String),
+    UserPlaylist(i64),
+    Album { title: String, artist: String },
+    Artist(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryTab {
+    Songs,
+    Playlists,
+    Albums,
+    Artists,
+}
+
+pub struct EmberApp {
+    engine: AudioEngine,
+    db: Option<EmberDb>,
+    settings: AppSettings,
+    library: MusicLibrary,
+    watcher: Option<LibraryWatcher>,
+    user_playlists: Vec<UserPlaylist>,
+    liked: HashSet<PathBuf>,
+    history: Vec<HistoryEntry>,
+    queue: PlayQueue,
+    active_page: NavPage,
+    library_tab: LibraryTab,
+    search_query: String,
+    creating_playlist: bool,
+    new_playlist_draft: String,
+    rename_playlist_draft: String,
+    textures: HashMap<PathBuf, TextureHandle>,
+    ui_error: Option<String>,
+    last_position_save: Instant,
+}
+
+impl EmberApp {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial_file: Option<PathBuf>,
+        initial_music_dir: Option<PathBuf>,
+    ) -> Self {
+        theme::apply_ember_theme(&cc.egui_ctx);
+
+        let db = EmberDb::open_default().ok();
+        let mut settings = db
+            .as_ref()
+            .map(|d| d.load_settings())
+            .unwrap_or_default();
+
+        let engine = AudioEngine::new();
+        engine.set_volume(settings.volume);
+        engine.set_muted(settings.muted);
+        engine.configure(
+            settings.crossfade_enabled,
+            settings.crossfade_secs,
+            settings.dj_mode,
+            settings.volume_leveling,
+            settings.gapless,
+        );
+
+        let mut library = MusicLibrary::new();
+        if let Some(d) = &db {
+            if let Ok(cached) = d.load_cached_tracks() {
+                library.seed_from_cached(cached);
+            }
+        }
+
+        let user_playlists = db
+            .as_ref()
+            .and_then(|d| d.load_playlists().ok())
+            .unwrap_or_default();
+        let liked = db
+            .as_ref()
+            .and_then(|d| d.load_liked_songs().ok())
+            .unwrap_or_default();
+        let history = db
+            .as_ref()
+            .and_then(|d| d.load_history(100).ok())
+            .unwrap_or_default();
+
+        let mut queue = PlayQueue::new();
+        queue.shuffle = settings.shuffle;
+        queue.repeat_mode = settings.repeat_mode;
+        if let Some(d) = &db {
+            if let Ok(saved_q) = d.load_queue() {
+                queue.set_queue(saved_q, settings.queue_index);
+            }
+        }
+
+        if let Some(dir) = initial_music_dir {
+            settings.music_dir = Some(dir);
+        }
+
+        let mut app = Self {
+            engine,
+            db,
+            settings,
+            library,
+            watcher: None,
+            user_playlists,
+            liked,
+            history,
+            queue,
+            active_page: NavPage::Home,
+            library_tab: LibraryTab::Songs,
+            search_query: String::new(),
+            creating_playlist: false,
+            new_playlist_draft: String::new(),
+            rename_playlist_draft: String::new(),
+            textures: HashMap::new(),
+            ui_error: None,
+            last_position_save: Instant::now(),
+        };
+
+        if let Some(dir) = app.settings.music_dir.clone() {
+            app.set_music_folder(dir);
+        }
+
+        if let Some(path) = initial_file {
+            app.queue.set_queue(vec![path.clone()], Some(0));
+            app.play_path(&path, false, true);
+            app.save_queue_and_settings();
+        } else if let Some(saved_track) = app.queue.current().cloned() {
+            // Restore saved track & playback position (paused on startup)
+            if saved_track.exists() {
+                let loud = app.db.as_ref().and_then(|d| d.get_track_loudness(&saved_track));
+                if app.engine.transition_to(&saved_track, false, false, loud).is_ok() {
+                    if app.settings.playback_position_secs > 0.5 {
+                        app.engine.seek(app.settings.playback_position_secs);
+                    }
+                    app.preload_next_standby();
+                }
+            }
+        }
+
+        app
+    }
+
+    fn apply_engine_settings(&self) {
+        self.engine.configure(
+            self.settings.crossfade_enabled,
+            self.settings.crossfade_secs,
+            self.settings.dj_mode,
+            self.settings.volume_leveling,
+            self.settings.gapless,
+        );
+    }
+
+    fn save_settings(&self) {
+        if let Some(db) = &self.db {
+            let _ = db.save_settings(&self.settings);
+        }
+    }
+
+    fn save_queue_and_settings(&mut self) {
+        self.settings.queue_index = self.queue.current_index;
+        self.settings.shuffle = self.queue.shuffle;
+        self.settings.repeat_mode = self.queue.repeat_mode;
+        if let Some(db) = &mut self.db {
+            let _ = db.save_queue(&self.queue.items);
+            let _ = db.save_settings(&self.settings);
+        }
+    }
+
+    fn set_music_folder(&mut self, dir: PathBuf) {
+        match self.library.set_root_dir(dir.clone()) {
+            Ok(_) => {
+                self.ui_error = None;
+                self.settings.music_dir = Some(dir.clone());
+                self.watcher = LibraryWatcher::watch(&dir).ok();
+                if let Some(db) = &mut self.db {
+                    let _ = db.upsert_tracks(self.library.tracks.values());
+                    let _ = db.save_settings(&self.settings);
+                }
+            }
+            Err(err) => {
+                self.ui_error = Some(err);
+            }
+        }
+    }
+
+    fn rescan_library(&mut self) {
+        if self.library.rescan().is_ok() {
+            if let Some(db) = &mut self.db {
+                let _ = db.upsert_tracks(self.library.tracks.values());
+            }
+        }
+    }
+
+    fn play_path(&mut self, path: &Path, allow_crossfade: bool, auto_play: bool) {
+        let loud = self.db.as_ref().and_then(|d| d.get_track_loudness(path));
+        match self
+            .engine
+            .transition_to(path, auto_play, allow_crossfade, loud)
+        {
+            Ok(_) => {
+                self.ui_error = None;
+                if let Some(db) = &self.db {
+                    let _ = db.record_history(path);
+                    if let Ok(h) = db.load_history(100) {
+                        self.history = h;
+                    }
+                }
+                self.preload_next_standby();
+            }
+            Err(err) => {
+                self.ui_error = Some(err);
+            }
+        }
+    }
+
+    fn preload_next_standby(&self) {
+        if let Some(next_path) = self.queue.peek_next() {
+            if next_path.exists() {
+                let loud = self.db.as_ref().and_then(|d| d.get_track_loudness(&next_path));
+                let _ = self.engine.preload_standby(&next_path, loud);
+                return;
+            }
+        }
+        self.engine.clear_standby();
+    }
+
+    fn handle_next(&mut self) {
+        if let Some(next_path) = self.queue.advance_next(true) {
+            self.play_path(&next_path, true, true);
+            self.save_queue_and_settings();
+        }
+    }
+
+    fn handle_prev(&mut self, current_pos_secs: f64) {
+        if current_pos_secs > self.settings.restart_threshold_secs {
+            self.engine.restart();
+            return;
+        }
+        if let Some(prev_path) = self.queue.step_prev() {
+            self.play_path(&prev_path, true, true);
+            self.save_queue_and_settings();
+        } else {
+            self.engine.restart();
+        }
+    }
+
+    fn select_folder_dialog(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new()
+            .set_title("Select Main Music Directory")
+            .pick_folder()
+        {
+            self.set_music_folder(dir);
+        }
+    }
+
+    fn open_file_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Open Audio File")
+            .add_filter("Audio Files", SUPPORTED_EXTENSIONS)
+            .pick_file()
+        {
+            self.queue.set_queue(vec![path.clone()], Some(0));
+            self.play_path(&path, true, true);
+            self.save_queue_and_settings();
+        }
+    }
+
+    fn sync_textures(&mut self, ctx: &egui::Context, snap: &crate::audio::PlaybackSnapshot) {
+        for path in &self.library.ordered_paths {
+            if self.textures.contains_key(path) {
+                continue;
+            }
+            if let Some(bytes) = self
+                .library
+                .tracks
+                .get(path)
+                .and_then(|t| t.metadata.cover_art.as_deref())
+            {
+                if let Some(tex) = decode_texture(ctx, &path.to_string_lossy(), bytes) {
+                    self.textures.insert(path.clone(), tex);
+                }
+            }
+        }
+        if let Some(track) = &snap.track {
+            if !self.textures.contains_key(&track.path) {
+                if let Some(bytes) = track.cover_art.as_deref() {
+                    if let Some(tex) = decode_texture(ctx, &track.path.to_string_lossy(), bytes) {
+                        self.textures.insert(track.path.clone(), tex);
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_shortcuts_and_drops(&mut self, ctx: &egui::Context, snap: &crate::audio::PlaybackSnapshot) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if let Some(path) = dropped.into_iter().next() {
+            if path.is_dir() {
+                self.set_music_folder(path);
+            } else {
+                self.queue.set_queue(vec![path.clone()], Some(0));
+                self.play_path(&path, true, true);
+                self.save_queue_and_settings();
+            }
+        }
+
+        if !ctx.wants_keyboard_input() {
+            let mut go_next = false;
+            let mut go_prev = false;
+            ctx.input(|i| {
+                if i.key_pressed(egui::Key::Space) {
+                    self.engine.toggle_play_pause();
+                }
+                if i.key_pressed(egui::Key::ArrowRight) && snap.track.is_some() {
+                    self.engine.seek((snap.position_secs + 5.0).min(snap.duration_secs));
+                }
+                if i.key_pressed(egui::Key::ArrowLeft) && snap.track.is_some() {
+                    self.engine.seek((snap.position_secs - 5.0).max(0.0));
+                }
+                if i.key_pressed(egui::Key::M) {
+                    self.engine.toggle_mute();
+                }
+                if i.key_pressed(egui::Key::N) {
+                    go_next = true;
+                }
+                if i.key_pressed(egui::Key::P) {
+                    go_prev = true;
+                }
+            });
+            if go_next {
+                self.handle_next();
+            }
+            if go_prev {
+                self.handle_prev(snap.position_secs);
+            }
+        }
+    }
+}
+
+fn decode_texture(ctx: &egui::Context, id: &str, bytes: &[u8]) -> Option<TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let rgba = img.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let color_image = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    Some(ctx.load_texture(id, color_image, TextureOptions::LINEAR))
+}
+
+impl eframe::App for EmberApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 1. Poll filesystem watcher for automatic rescan
+        if let Some(watcher) = &mut self.watcher {
+            if watcher.poll_needs_rescan(Duration::from_millis(350)) {
+                self.rescan_library();
+            }
+        }
+
+        // 2. Poll dual-deck mixer events (gapless handoff / auto-crossfade / track ended)
+        while let Some(ev) = self.engine.poll_event() {
+            match ev {
+                MixerEvent::AutoAdvancedToStandby => {
+                    if let Some(path) = self.queue.advance_next(false) {
+                        if let Some(db) = &self.db {
+                            let _ = db.record_history(&path);
+                            if let Ok(h) = db.load_history(100) {
+                                self.history = h;
+                            }
+                        }
+                    }
+                    self.preload_next_standby();
+                    self.save_queue_and_settings();
+                }
+                MixerEvent::TrackEnded => {
+                    if let Some(next) = self.queue.advance_next(false) {
+                        self.play_path(&next, false, true);
+                        self.save_queue_and_settings();
+                    }
+                }
+            }
+        }
+
+        let mut snap = self.engine.snapshot();
+        if snap.last_error.is_none() {
+            snap.last_error = self.ui_error.clone();
+        }
+
+        // Periodically persist playback position & volume
+        if self.last_position_save.elapsed() >= Duration::from_secs(3) {
+            self.settings.volume = snap.volume;
+            self.settings.muted = snap.muted;
+            self.settings.playback_position_secs = snap.position_secs;
+            self.save_settings();
+            self.last_position_save = Instant::now();
+        }
+
+        self.sync_textures(ctx, &snap);
+        self.handle_shortcuts_and_drops(ctx, &snap);
+
+        let current_cover = snap.track.as_ref().and_then(|t| self.textures.get(&t.path));
+        let current_liked = snap
+            .track
+            .as_ref()
+            .map(|t| self.liked.contains(&t.path))
+            .unwrap_or(false);
+
+        let bar_action = player_bar::show_player_bar(
+            ctx,
+            &self.engine,
+            &snap,
+            &self.settings,
+            current_liked,
+            current_cover,
+        );
+
+        let side_action = sidebar::show_sidebar(
+            ctx,
+            &mut self.active_page,
+            &self.library.folder_playlists,
+            &self.user_playlists,
+            self.liked.len(),
+            self.queue.items.len(),
+            &mut self.creating_playlist,
+            &mut self.new_playlist_draft,
+        );
+
+        let top_action = topbar::show_topbar(
+            ctx,
+            &mut self.search_query,
+            self.library.root_dir.as_deref(),
+        );
+
+        let vc = ViewContext {
+            page: &self.active_page,
+            library_tab: self.library_tab,
+            search_query: &self.search_query,
+            library: &self.library,
+            user_playlists: &self.user_playlists,
+            liked: &self.liked,
+            history: &self.history,
+            queue: &self.queue,
+            snap: &snap,
+            textures: &self.textures,
+        };
+        let view_event = views::show_main_content(
+            ctx,
+            &vc,
+            &mut self.settings,
+            &mut self.rename_playlist_draft,
+        );
+
+        // Handle sidebar playlist creation
+        if let Some(name) = side_action.create_playlist_name {
+            if let Some(db) = &self.db {
+                if let Ok(id) = db.create_playlist(&name) {
+                    if let Ok(pls) = db.load_playlists() {
+                        self.user_playlists = pls;
+                    }
+                    self.active_page = NavPage::UserPlaylist(id);
+                }
+            }
+        }
+
+        // Handle topbar actions
+        if top_action.select_folder_clicked {
+            self.select_folder_dialog();
+        }
+        if top_action.rescan_clicked {
+            self.rescan_library();
+        }
+        if top_action.open_file_clicked {
+            self.open_file_dialog();
+        }
+
+        // Handle player bar actions
+        if bar_action.prev_clicked {
+            self.handle_prev(snap.position_secs);
+        }
+        if bar_action.next_clicked {
+            self.handle_next();
+        }
+        if bar_action.toggle_like {
+            if let Some(track) = &snap.track {
+                if let Some(db) = &self.db {
+                    if let Ok(now_liked) = db.toggle_like(&track.path) {
+                        if now_liked {
+                            self.liked.insert(track.path.clone());
+                        } else {
+                            self.liked.remove(&track.path);
+                        }
+                    }
+                }
+            }
+        }
+        if bar_action.toggle_shuffle {
+            self.queue.shuffle = !self.queue.shuffle;
+            self.settings.shuffle = self.queue.shuffle;
+            self.save_settings();
+        }
+        if bar_action.cycle_repeat {
+            self.queue.repeat_mode = self.queue.repeat_mode.next();
+            self.settings.repeat_mode = self.queue.repeat_mode;
+            self.preload_next_standby();
+            self.save_settings();
+        }
+        if bar_action.toggle_crossfade {
+            self.settings.crossfade_enabled = !self.settings.crossfade_enabled;
+            self.apply_engine_settings();
+            self.save_settings();
+        }
+        if bar_action.toggle_dj {
+            self.settings.dj_mode = !self.settings.dj_mode;
+            if self.settings.dj_mode {
+                self.settings.crossfade_enabled = true;
+            }
+            self.apply_engine_settings();
+            self.save_settings();
+        }
+        if bar_action.open_queue {
+            self.active_page = NavPage::Queue;
+        }
+
+        // Handle main view events
+        match view_event {
+            ViewEvent::None => {}
+            ViewEvent::SelectFolder => self.select_folder_dialog(),
+            ViewEvent::OpenFile => self.open_file_dialog(),
+            ViewEvent::PlayQueueList {
+                tracks,
+                start_index,
+                shuffle,
+            } => {
+                if !tracks.is_empty() {
+                    self.queue.shuffle = shuffle;
+                    self.settings.shuffle = shuffle;
+                    self.queue.set_queue(tracks, Some(start_index));
+                    if let Some(path) = self.queue.current().cloned() {
+                        self.play_path(&path, true, true);
+                    }
+                    self.save_queue_and_settings();
+                }
+            }
+            ViewEvent::Enqueue(path) => {
+                self.queue.enqueue(path);
+                self.preload_next_standby();
+                self.save_queue_and_settings();
+            }
+            ViewEvent::ToggleLike(path) => {
+                if let Some(db) = &self.db {
+                    if let Ok(now_liked) = db.toggle_like(&path) {
+                        if now_liked {
+                            self.liked.insert(path);
+                        } else {
+                            self.liked.remove(&path);
+                        }
+                    }
+                }
+            }
+            ViewEvent::AddToUserPlaylist {
+                playlist_id,
+                track_path,
+            } => {
+                if let Some(db) = &self.db {
+                    if db.add_track_to_playlist(playlist_id, &track_path).is_ok() {
+                        if let Ok(pls) = db.load_playlists() {
+                            self.user_playlists = pls;
+                        }
+                    }
+                }
+            }
+            ViewEvent::RemoveFromUserPlaylist {
+                playlist_id,
+                position,
+            } => {
+                if let Some(db) = &self.db {
+                    if db.remove_track_from_playlist(playlist_id, position).is_ok() {
+                        if let Ok(pls) = db.load_playlists() {
+                            self.user_playlists = pls;
+                        }
+                    }
+                }
+            }
+            ViewEvent::RenameUserPlaylist {
+                playlist_id,
+                new_name,
+            } => {
+                if let Some(db) = &self.db {
+                    if db.rename_playlist(playlist_id, &new_name).is_ok() {
+                        if let Ok(pls) = db.load_playlists() {
+                            self.user_playlists = pls;
+                        }
+                    }
+                }
+            }
+            ViewEvent::DeleteUserPlaylist(playlist_id) => {
+                if let Some(db) = &self.db {
+                    if db.delete_playlist(playlist_id).is_ok() {
+                        if let Ok(pls) = db.load_playlists() {
+                            self.user_playlists = pls;
+                        }
+                        self.active_page = NavPage::Library;
+                    }
+                }
+            }
+            ViewEvent::QueueJump(idx) => {
+                if idx < self.queue.items.len() {
+                    self.queue.current_index = Some(idx);
+                    if let Some(path) = self.queue.current().cloned() {
+                        self.play_path(&path, true, true);
+                    }
+                    self.save_queue_and_settings();
+                }
+            }
+            ViewEvent::QueueMoveUp(idx) => {
+                self.queue.move_up(idx);
+                self.preload_next_standby();
+                self.save_queue_and_settings();
+            }
+            ViewEvent::QueueMoveDown(idx) => {
+                self.queue.move_down(idx);
+                self.preload_next_standby();
+                self.save_queue_and_settings();
+            }
+            ViewEvent::QueueRemove(idx) => {
+                self.queue.remove(idx);
+                self.preload_next_standby();
+                self.save_queue_and_settings();
+            }
+            ViewEvent::QueueClear => {
+                self.queue.clear();
+                self.engine.clear_standby();
+                self.save_queue_and_settings();
+            }
+            ViewEvent::Navigate(page) => {
+                self.active_page = page;
+            }
+            ViewEvent::SwitchLibraryTab(tab) => {
+                self.library_tab = tab;
+            }
+            ViewEvent::CreatePlaylistWithTrack(track_path) => {
+                if let Some(db) = &self.db {
+                    let existing: Vec<String> =
+                        self.user_playlists.iter().map(|p| p.name.clone()).collect();
+                    let mut n = self.user_playlists.len() + 1;
+                    let mut name = format!("Playlist {n}");
+                    while existing.contains(&name) {
+                        n += 1;
+                        name = format!("Playlist {n}");
+                    }
+                    if let Ok(id) = db.create_playlist(&name) {
+                        let _ = db.add_track_to_playlist(id, &track_path);
+                        if let Ok(pls) = db.load_playlists() {
+                            self.user_playlists = pls;
+                        }
+                    }
+                }
+            }
+            ViewEvent::SettingsChanged => {
+                self.apply_engine_settings();
+                self.save_settings();
+            }
+        }
+
+        ctx.request_repaint_after(Duration::from_millis(if snap.is_playing { 50 } else { 250 }));
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let snap = self.engine.snapshot();
+        self.settings.volume = snap.volume;
+        self.settings.muted = snap.muted;
+        self.settings.playback_position_secs = snap.position_secs;
+        self.save_queue_and_settings();
+    }
+}
