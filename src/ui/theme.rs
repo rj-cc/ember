@@ -131,14 +131,57 @@ pub fn paint_ember_logo(painter: &egui::Painter, rect: Rect) {
     paint_flame(painter, flame_rect);
 }
 
-/// Heart icon, filled when liked.
+/// Strokes a polyline as separate segments with round joints, so sharp corners
+/// (like the heart's cleft and tip) never grow miter spikes.
+fn stroke_round_polyline(painter: &egui::Painter, pts: &[Pos2], closed: bool, stroke: Stroke) {
+    if pts.len() < 2 {
+        return;
+    }
+    for w in pts.windows(2) {
+        painter.line_segment([w[0], w[1]], stroke);
+    }
+    if closed {
+        painter.line_segment([pts[pts.len() - 1], pts[0]], stroke);
+    }
+    let r = stroke.width * 0.5;
+    let range = if closed { 0..pts.len() } else { 1..pts.len() - 1 };
+    for p in &pts[range] {
+        painter.circle_filled(*p, r, stroke.color);
+    }
+}
+
+/// Maps a point from a 0..24 design box into the icon rect.
+fn icon_pt(rect: Rect, x: f32, y: f32) -> Pos2 {
+    let size = rect.width().min(rect.height());
+    let c = rect.center();
+    Pos2::new(c.x + (x - 12.0) / 24.0 * size, c.y + (y - 12.0) / 24.0 * size)
+}
+
+fn icon_scale(rect: Rect) -> f32 {
+    rect.width().min(rect.height()) / 24.0
+}
+
+fn arrow_head(painter: &egui::Painter, tip: Pos2, dir: Vec2, len: f32, half_w: f32, color: Color32) {
+    let d = dir.normalized();
+    let n = Vec2::new(-d.y, d.x);
+    let base = tip - d * len;
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, base + n * half_w, base - n * half_w],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+/// Heart icon, filled when liked. The outline is stroked segment by segment with
+/// round joints so no line runs through the middle of the heart.
 pub fn paint_heart_icon(painter: &egui::Painter, rect: Rect, filled: bool, color: Color32) {
     let c = rect.center();
     let s = rect.width().min(rect.height()) * 0.5;
-    // Parametric heart curve.
-    let mut pts = Vec::with_capacity(40);
-    for i in 0..40 {
-        let t = i as f32 / 40.0 * std::f32::consts::TAU;
+    // Parametric heart curve, sampled densely.
+    const N: usize = 72;
+    let mut pts = Vec::with_capacity(N);
+    for i in 0..N {
+        let t = i as f32 / N as f32 * std::f32::consts::TAU;
         let x = 16.0 * t.sin().powi(3);
         let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
         pts.push(Pos2::new(c.x + x / 17.0 * s * 0.9, c.y - (y - 1.0) / 17.0 * s * 0.9));
@@ -151,7 +194,104 @@ pub fn paint_heart_icon(painter: &egui::Painter, rect: Rect, filled: bool, color
             stroke: egui::epaint::PathStroke::NONE,
         }));
     } else {
-        painter.add(egui::Shape::closed_line(pts, Stroke::new(1.6_f32, color)));
+        stroke_round_polyline(painter, &pts, true, Stroke::new(1.6_f32, color));
+    }
+}
+
+/// Shuffle: two crossing arrows pointing right.
+pub fn paint_shuffle_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let k = icon_scale(rect);
+    let stroke = Stroke::new((1.7 * k).max(1.3), color);
+    let p = |x: f32, y: f32| icon_pt(rect, x, y);
+
+    // Each arrow runs horizontally, crosses the other in a wide diagonal, then runs
+    // horizontally again into its arrowhead.
+    let mut a = vec![p(2.5, 6.5), p(6.0, 6.5)];
+    let mut b = vec![p(2.5, 17.5), p(6.0, 17.5)];
+    for i in 0..=12 {
+        let t = i as f32 / 12.0;
+        let e = t * t * (3.0 - 2.0 * t);
+        let x = 6.0 + 9.0 * t;
+        a.push(p(x, 6.5 + 11.0 * e));
+        b.push(p(x, 17.5 - 11.0 * e));
+    }
+    a.push(p(17.0, 17.5));
+    b.push(p(17.0, 6.5));
+    stroke_round_polyline(painter, &a, false, stroke);
+    stroke_round_polyline(painter, &b, false, stroke);
+
+    arrow_head(painter, p(21.5, 17.5), Vec2::new(1.0, 0.0), 4.6 * k, 3.2 * k, color);
+    arrow_head(painter, p(21.5, 6.5), Vec2::new(1.0, 0.0), 4.6 * k, 3.2 * k, color);
+}
+
+/// Repeat: a circular arrow. When one is true, a small "1" is drawn in the middle.
+pub fn paint_repeat_icon(painter: &egui::Painter, rect: Rect, one: bool, color: Color32) {
+    let k = icon_scale(rect);
+    let stroke = Stroke::new((1.7 * k).max(1.3), color);
+    let c = icon_pt(rect, 12.0, 12.5);
+    let r = 7.0 * k;
+    // Arc clockwise from the upper right, almost all the way round, ending near the top.
+    let start = (-50.0_f32).to_radians();
+    let end = 245.0_f32.to_radians();
+    let mut pts = Vec::new();
+    for i in 0..=30 {
+        let a = start + (end - start) * i as f32 / 30.0;
+        pts.push(Pos2::new(c.x + r * a.cos(), c.y + r * a.sin()));
+    }
+    stroke_round_polyline(painter, &pts, false, stroke);
+    let tip_dir = Vec2::new(-end.sin(), end.cos());
+    let end_pt = *pts.last().unwrap();
+    arrow_head(painter, end_pt + tip_dir * 3.2 * k, tip_dir, 4.4 * k, 3.0 * k, color);
+
+    if one {
+        let one_stroke = Stroke::new((1.6 * k).max(1.2), color);
+        painter.line_segment([icon_pt(rect, 12.4, 9.8), icon_pt(rect, 12.4, 15.6)], one_stroke);
+        painter.line_segment([icon_pt(rect, 10.7, 11.2), icon_pt(rect, 12.4, 9.8)], one_stroke);
+    }
+}
+
+/// Crossfade: two opposing triangles that overlap, like one track fading into the next.
+pub fn paint_crossfade_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let k = icon_scale(rect);
+    let p = |x: f32, y: f32| icon_pt(rect, x, y);
+    let stroke = Stroke::new((1.6 * k).max(1.2), color);
+    let left = vec![p(2.5, 5.5), p(13.5, 12.0), p(2.5, 18.5)];
+    stroke_round_polyline(painter, &left, true, stroke);
+    let right = vec![p(21.5, 5.5), p(10.5, 12.0), p(21.5, 18.5)];
+    painter.add(egui::Shape::convex_polygon(right, color, Stroke::NONE));
+}
+
+/// DJ: headphones.
+pub fn paint_dj_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let k = icon_scale(rect);
+    let stroke = Stroke::new((1.8 * k).max(1.3), color);
+    let c = icon_pt(rect, 12.0, 13.2);
+    let r = 8.0 * k;
+    let mut pts = Vec::new();
+    for i in 0..=24 {
+        let a = std::f32::consts::PI + std::f32::consts::PI * i as f32 / 24.0;
+        pts.push(Pos2::new(c.x + r * a.cos(), c.y + r * a.sin()));
+    }
+    stroke_round_polyline(painter, &pts, false, stroke);
+    for x in [4.0_f32, 20.0] {
+        let cup = Rect::from_center_size(icon_pt(rect, x, 15.8), Vec2::new(4.0 * k, 6.8 * k));
+        painter.rect_filled(cup, CornerRadius::same((1.6 * k).round().max(1.0) as u8), color);
+    }
+}
+
+/// Queue: a play triangle beside a list of lines.
+pub fn paint_queue_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let k = icon_scale(rect);
+    let p = |x: f32, y: f32| icon_pt(rect, x, y);
+    let stroke = Stroke::new((1.8 * k).max(1.3), color);
+    painter.add(egui::Shape::convex_polygon(
+        vec![p(3.0, 4.4), p(9.0, 7.8), p(3.0, 11.2)],
+        color,
+        Stroke::NONE,
+    ));
+    painter.line_segment([p(12.0, 7.8), p(21.0, 7.8)], stroke);
+    for y in [12.8_f32, 17.8] {
+        painter.line_segment([p(3.5, y), p(21.0, y)], stroke);
     }
 }
 
@@ -374,38 +514,79 @@ pub fn paint_next_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
     painter.add(egui::Shape::convex_polygon(tri, color, Stroke::NONE));
 }
 
-pub fn paint_volume_icon(painter: &egui::Painter, rect: Rect, muted: bool, color: Color32) {
-    let c = rect.center();
-    let s = rect.width().min(rect.height()) * 0.38;
-    let cone = vec![
-        Pos2::new(c.x - s * 0.9, c.y - s * 0.38),
-        Pos2::new(c.x - s * 0.35, c.y - s * 0.38),
-        Pos2::new(c.x + s * 0.15, c.y - s * 0.85),
-        Pos2::new(c.x + s * 0.15, c.y + s * 0.85),
-        Pos2::new(c.x - s * 0.35, c.y + s * 0.38),
-        Pos2::new(c.x - s * 0.9, c.y + s * 0.38),
-    ];
-    painter.add(egui::Shape::convex_polygon(cone, color, Stroke::NONE));
+/// Fills a thick circular arc (from a0 to a1, radians, 0 = right) as a strip of
+/// convex quads, with round caps at both ends. Convex pieces tessellate cleanly,
+/// so the arc stays smooth at small sizes.
+fn fill_arc_band(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    half_w: f32,
+    a0: f32,
+    a1: f32,
+    color: Color32,
+) {
+    let steps = 28;
+    let at = |a: f32, r: f32| Pos2::new(center.x + r * a.cos(), center.y + r * a.sin());
+    for i in 0..steps {
+        let t0 = a0 + (a1 - a0) * i as f32 / steps as f32;
+        let t1 = a0 + (a1 - a0) * (i + 1) as f32 / steps as f32;
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                at(t0, radius + half_w),
+                at(t1, radius + half_w),
+                at(t1, radius - half_w),
+                at(t0, radius - half_w),
+            ],
+            color,
+            Stroke::NONE,
+        ));
+    }
+    painter.circle_filled(at(a0, radius), half_w, color);
+    painter.circle_filled(at(a1, radius), half_w, color);
+}
 
-    let stroke = Stroke::new(1.7_f32, color);
+/// Volume: a filled speaker with two smooth curved sound waves.
+/// Muted: the same speaker with a clear X beside it.
+///
+/// The speaker is drawn as two convex pieces (the rear box and the cone) because
+/// egui only fills convex paths correctly; one combined outline is concave and
+/// renders with a broken right edge.
+pub fn paint_volume_icon(painter: &egui::Painter, rect: Rect, muted: bool, color: Color32) {
+    let k = icon_scale(rect);
+    let p = |x: f32, y: f32| icon_pt(rect, x, y);
+
+    // Shift the speaker left when waves are shown so the whole icon stays centered.
+    let dx = if muted { -0.6 } else { -1.6 };
+    let q = |x: f32, y: f32| p(x + dx, y);
+
+    // Rear box of the speaker.
+    let rear = Rect::from_min_max(q(1.8, 8.8), q(7.2, 15.2));
+    painter.rect_filled(rear, CornerRadius::same((0.8 * k).round().max(1.0) as u8), color);
+    // Flared cone, a convex trapezoid overlapping the rear box.
+    painter.add(egui::Shape::convex_polygon(
+        vec![q(6.4, 9.6), q(12.0, 4.2), q(12.0, 19.8), q(6.4, 14.4)],
+        color,
+        Stroke::NONE,
+    ));
+
     if muted {
-        painter.line_segment(
-            [Pos2::new(c.x + s * 0.4, c.y - s * 0.42), Pos2::new(c.x + s * 0.95, c.y + s * 0.42)],
-            stroke,
-        );
-        painter.line_segment(
-            [Pos2::new(c.x + s * 0.95, c.y - s * 0.42), Pos2::new(c.x + s * 0.4, c.y + s * 0.42)],
-            stroke,
-        );
+        // Clear X to the right of the speaker, with round ends.
+        let x = Stroke::new((2.0 * k).max(1.5), color);
+        let (a, b) = (p(15.2, 8.6), p(21.2, 15.4));
+        let (c, d) = (p(21.2, 8.6), p(15.2, 15.4));
+        painter.line_segment([a, b], x);
+        painter.line_segment([c, d], x);
+        for pt in [a, b, c, d] {
+            painter.circle_filled(pt, x.width * 0.5, color);
+        }
     } else {
-        painter.line_segment(
-            [Pos2::new(c.x + s * 0.48, c.y - s * 0.35), Pos2::new(c.x + s * 0.48, c.y + s * 0.35)],
-            stroke,
-        );
-        painter.line_segment(
-            [Pos2::new(c.x + s * 0.82, c.y - s * 0.62), Pos2::new(c.x + s * 0.82, c.y + s * 0.62)],
-            stroke,
-        );
+        // Two curved sound-wave arcs opening to the right.
+        let center = q(12.2, 12.0);
+        let half = 50.0_f32.to_radians();
+        let half_w = (0.95 * k).max(0.8);
+        fill_arc_band(painter, center, 4.0 * k, half_w, -half, half, color);
+        fill_arc_band(painter, center, 7.6 * k, half_w, -half, half, color);
     }
 }
 

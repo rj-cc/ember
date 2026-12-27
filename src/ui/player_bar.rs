@@ -1,15 +1,54 @@
 use egui::{
-    Align, Button, Color32, CornerRadius, Frame, Layout, Margin, Pos2, Rect, RichText, Sense,
+    Align, Color32, CornerRadius, Frame, Layout, Margin, Pos2, Rect, RichText, Sense,
     Stroke, TextureHandle, Vec2,
 };
 
 use crate::audio::{AudioEngine, PlaybackSnapshot};
 use crate::db::{AppSettings, RepeatMode};
 use crate::ui::theme::{
-    format_time, paint_fallback_artwork, paint_heart_icon, paint_next_icon, paint_pause_icon,
-    paint_play_icon, paint_prev_icon, paint_volume_icon, visible_slider, ACCENT, ACCENT_HOVER, ACCENT_SOFT, BG_CARD, BG_PLAYER,
+    format_time, paint_crossfade_icon, paint_dj_icon, paint_fallback_artwork, paint_heart_icon,
+    paint_next_icon, paint_pause_icon, paint_play_icon, paint_prev_icon, paint_queue_icon,
+    paint_repeat_icon, paint_shuffle_icon, paint_volume_icon, visible_slider, ACCENT, ACCENT_HOVER,
+    ACCENT_SOFT, BG_CARD, BG_CARD_HOVER, BG_PLAYER,
     BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
+
+
+/// Square player-bar button that paints a vector icon instead of a text label.
+/// Active toggles get a soft orange background and an orange icon.
+/// Same as bar_icon_button, but drawn at an explicit rect (used to align the control row).
+fn bar_icon_button_at(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    active: bool,
+    idle_bg: Color32,
+    paint: impl FnOnce(&egui::Painter, Rect, Color32),
+) -> egui::Response {
+    let resp = ui.interact(rect, ui.next_auto_id(), Sense::click());
+    ui.skip_ahead_auto_ids(1);
+    let bg = if active {
+        ACCENT_SOFT
+    } else if resp.hovered() {
+        BG_CARD_HOVER
+    } else {
+        idle_bg
+    };
+    if bg != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
+    }
+    let color = if active {
+        ACCENT
+    } else if resp.hovered() {
+        TEXT_PRIMARY
+    } else {
+        TEXT_SECONDARY
+    };
+    paint(ui.painter(), rect.shrink(3.0), color);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
 
 #[derive(Default)]
 pub struct PlayerBarAction {
@@ -34,7 +73,7 @@ pub fn show_player_bar(
     let mut action = PlayerBarAction::default();
 
     egui::TopBottomPanel::bottom("ember_player_bar")
-        .exact_height(72.0)
+        .exact_height(84.0)
         .frame(
             Frame::NONE
                 .fill(BG_PLAYER)
@@ -45,6 +84,9 @@ pub fn show_player_bar(
             // 1. Full-width interactive seek slider along the top edge.
             //    The rail is light gray, the played part orange, and the round handle is always shown.
             let seek_height = 16.0;
+            // Drop the default vertical item spacing under the seek rail so the controls
+            // sit higher and leave clear padding below them.
+            ui.spacing_mut().item_spacing.y = 0.0;
             let (seek_rect, seek_resp) = ui.allocate_exact_size(
                 Vec2::new(ui.available_width(), seek_height),
                 Sense::click_and_drag(),
@@ -103,6 +145,8 @@ pub fn show_player_bar(
                 }
             }
 
+            // No extra gap between the seek rail and the controls, so the controls sit
+            // higher and leave a clear padding below them at the bottom of the bar.
             // 2. Three-column playback bar: Left (artwork & song info), Center (transport), Right (DJ/CF/Queue/Volume)
             Frame::NONE
                 .inner_margin(Margin::symmetric(14, 4))
@@ -111,7 +155,11 @@ pub fn show_player_bar(
                     let side_w = (total_w * 0.31).clamp(220.0, 360.0);
                     let center_w = (total_w - side_w * 2.0).max(240.0);
 
-                    ui.horizontal_centered(|ui| {
+                    // Fixed-height, top-aligned row: extra panel height stays as padding below.
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(total_w, 58.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
                         // LEFT: Artwork, title, artist, like button, active crossfade badge
                         ui.allocate_ui_with_layout(
                             Vec2::new(side_w, 58.0),
@@ -204,28 +252,43 @@ pub fn show_player_bar(
                             |ui| {
                                 let controls_w = 236.0;
                                 let pad = ((center_w - controls_w) * 0.5).max(0.0);
+                                // Lay the whole control row out by hand so shuffle, previous,
+                                // play/pause, next and repeat share one vertical center.
+                                let (row_rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 40.0),
+                                    Sense::hover(),
+                                );
+                                let controls_total = controls_w;
+                                let row_left = row_rect.center().x - controls_total * 0.5;
+                                let cy = row_rect.center().y;
+                                let mut cursor_x = row_left.max(row_rect.left());
+                                let _ = pad;
+                                let mut place = |w: f32, h: f32, gap_after: f32| -> Rect {
+                                    let r = Rect::from_center_size(
+                                        Pos2::new(cursor_x + w * 0.5, cy),
+                                        Vec2::new(w, h),
+                                    );
+                                    cursor_x += w + gap_after;
+                                    r
+                                };
+                                let gap = ui.spacing().item_spacing.x;
                                 ui.horizontal(|ui| {
-                                    ui.add_space(pad);
                                     let has_track = snap.track.is_some();
 
                                     // Shuffle
-                                    let shuf_btn = Button::new(
-                                        RichText::new("SHUF")
-                                            .size(10.5)
-                                            .strong()
-                                            .color(if settings.shuffle { ACCENT } else { TEXT_MUTED }),
-                                    )
-                                    .fill(if settings.shuffle { ACCENT_SOFT } else { Color32::TRANSPARENT })
-                                    .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(6))
-                                    .min_size(Vec2::new(42.0, 26.0));
-                                    if ui.add(shuf_btn).on_hover_text("Toggle shuffle").clicked() {
+                                    let shuf_rect = place(32.0, 28.0, gap);
+                                    if bar_icon_button_at(ui, shuf_rect, settings.shuffle, Color32::TRANSPARENT, |p, r, c| {
+                                        paint_shuffle_icon(p, r, c)
+                                    })
+                                    .on_hover_text("Toggle shuffle")
+                                    .clicked()
+                                    {
                                         action.toggle_shuffle = true;
                                     }
 
                                     // Previous
-                                    let (prev_rect, prev_resp) =
-                                        ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                                    let prev_rect = place(30.0, 30.0, gap);
+                                    let prev_resp = ui.interact(prev_rect, ui.id().with("ember_prev"), Sense::click());
                                     let prev_color = if !has_track {
                                         TEXT_MUTED
                                     } else if prev_resp.hovered() {
@@ -239,8 +302,8 @@ pub fn show_player_bar(
                                     }
 
                                     // Play / Pause
-                                    let (play_rect, play_resp) =
-                                        ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
+                                    let play_rect = place(38.0, 38.0, gap);
+                                    let play_resp = ui.interact(play_rect, ui.id().with("ember_play"), Sense::click());
                                     let bg = if !has_track {
                                         Color32::from_rgb(55, 55, 55)
                                     } else if play_resp.hovered() {
@@ -260,8 +323,8 @@ pub fn show_player_bar(
                                     }
 
                                     // Next
-                                    let (next_rect, next_resp) =
-                                        ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                                    let next_rect = place(30.0, 30.0, gap);
+                                    let next_resp = ui.interact(next_rect, ui.id().with("ember_next"), Sense::click());
                                     let next_color = if !has_track {
                                         TEXT_MUTED
                                     } else if next_resp.hovered() {
@@ -275,35 +338,36 @@ pub fn show_player_bar(
                                     }
 
                                     // Repeat
-                                    let rep_label = match settings.repeat_mode {
-                                        RepeatMode::Off => "RPT",
-                                        RepeatMode::All => "ALL",
-                                        RepeatMode::One => "1x",
+                                    let rep_tip = match settings.repeat_mode {
+                                        RepeatMode::Off => "Repeat: off",
+                                        RepeatMode::All => "Repeat: all",
+                                        RepeatMode::One => "Repeat: one",
                                     };
                                     let rep_on = settings.repeat_mode != RepeatMode::Off;
-                                    let rep_btn = Button::new(
-                                        RichText::new(rep_label)
-                                            .size(10.5)
-                                            .strong()
-                                            .color(if rep_on { ACCENT } else { TEXT_MUTED }),
-                                    )
-                                    .fill(if rep_on { ACCENT_SOFT } else { Color32::TRANSPARENT })
-                                    .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(6))
-                                    .min_size(Vec2::new(38.0, 26.0));
-                                    if ui.add(rep_btn).on_hover_text("Cycle repeat mode").clicked() {
+                                    let rep_one = settings.repeat_mode == RepeatMode::One;
+                                    let rep_rect = place(32.0, 28.0, 0.0);
+                                    if bar_icon_button_at(ui, rep_rect, rep_on, Color32::TRANSPARENT, |p, r, c| {
+                                        paint_repeat_icon(p, r, rep_one, c)
+                                    })
+                                    .on_hover_text(rep_tip)
+                                    .clicked()
+                                    {
                                         action.cycle_repeat = true;
                                     }
                                 });
 
-                                ui.label(
-                                    RichText::new(format!(
+                                // Draw the time just under the control row so it does not drop
+                                // toward the bottom edge of the bar.
+                                ui.painter().text(
+                                    Pos2::new(row_rect.center().x, row_rect.bottom() + 1.0),
+                                    egui::Align2::CENTER_TOP,
+                                    format!(
                                         "{} / {}",
                                         format_time(snap.position_secs),
                                         format_time(snap.duration_secs)
-                                    ))
-                                    .size(11.0)
-                                    .color(TEXT_MUTED),
+                                    ),
+                                    egui::FontId::proportional(11.0),
+                                    TEXT_MUTED,
                                 );
                             },
                         );
@@ -313,16 +377,37 @@ pub fn show_player_bar(
                             Vec2::new(side_w, 58.0),
                             Layout::right_to_left(Align::Center),
                             |ui| {
+                                // Place these controls on the same vertical center as the transport row
+                                // (the transport row is 40 px tall at the top of its 58 px column).
+                                let area = ui.max_rect();
+                                let cy = area.top() + 10.0;
+                                let gap = ui.spacing().item_spacing.x;
+                                let mut right = area.right();
+                                let mut slot = |w: f32, h: f32| -> Rect {
+                                    let r = Rect::from_center_size(Pos2::new(right - w * 0.5, cy), Vec2::new(w, h));
+                                    right -= w + gap;
+                                    r
+                                };
+                                let slider_rect = slot(96.0, 20.0);
+                                let vol_rect = slot(26.0, 26.0);
+                                let queue_rect = slot(32.0, 28.0);
+                                let dj_rect = slot(32.0, 28.0);
+                                let cf_rect = slot(32.0, 28.0);
+
                                 let mut vol = if snap.muted { 0.0 } else { snap.volume };
-                                if visible_slider(ui, &mut vol, 0.0..=1.0, 96.0) {
+                                let slider_changed = ui
+                                    .scope_builder(egui::UiBuilder::new().max_rect(slider_rect), |ui| {
+                                        visible_slider(ui, &mut vol, 0.0..=1.0, 96.0)
+                                    })
+                                    .inner;
+                                if slider_changed {
                                     engine.set_volume(vol);
                                     if snap.muted {
                                         engine.set_muted(false);
                                     }
                                 }
 
-                                let (vol_rect, vol_resp) =
-                                    ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+                                let vol_resp = ui.interact(vol_rect, ui.id().with("ember_volume"), Sense::click());
                                 let vol_color = if vol_resp.hovered() { ACCENT } else { TEXT_SECONDARY };
                                 paint_volume_icon(
                                     ui.painter(),
@@ -335,54 +420,36 @@ pub fn show_player_bar(
                                 }
 
                                 // Queue button
-                                let q_btn = Button::new(
-                                    RichText::new("Queue").size(11.0).color(TEXT_SECONDARY),
-                                )
-                                .fill(BG_CARD)
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(48.0, 26.0));
-                                if ui.add(q_btn).clicked() {
+                                if bar_icon_button_at(ui, queue_rect, false, BG_CARD, |p, r, c| paint_queue_icon(p, r, c))
+                                    .on_hover_text("Open queue")
+                                    .clicked()
+                                {
                                     action.open_queue = true;
                                 }
 
                                 // DJ mode quick toggle
-                                let dj_btn = Button::new(
-                                    RichText::new("DJ")
-                                        .size(11.0)
-                                        .strong()
-                                        .color(if settings.dj_mode { Color32::BLACK } else { TEXT_MUTED }),
-                                )
-                                .fill(if settings.dj_mode { ACCENT } else { BG_CARD })
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(32.0, 26.0));
-                                if ui
-                                    .add(dj_btn)
-                                    .on_hover_text("Toggle DJ Mode (LPF/HPF filter sweep during crossfade)")
-                                    .clicked()
+                                if bar_icon_button_at(ui, dj_rect, settings.dj_mode, BG_CARD, |p, r, c| {
+                                    paint_dj_icon(p, r, c)
+                                })
+                                .on_hover_text("Toggle DJ Mode (LPF/HPF filter sweep during crossfade)")
+                                .clicked()
                                 {
                                     action.toggle_dj = true;
                                 }
 
                                 // Crossfade quick toggle
-                                let cf_btn = Button::new(
-                                    RichText::new("CF")
-                                        .size(11.0)
-                                        .strong()
-                                        .color(if settings.crossfade_enabled { ACCENT } else { TEXT_MUTED }),
-                                )
-                                .fill(if settings.crossfade_enabled { ACCENT_SOFT } else { BG_CARD })
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(32.0, 26.0));
-                                if ui
-                                    .add(cf_btn)
-                                    .on_hover_text("Toggle overlapping crossfade")
-                                    .clicked()
+                                if bar_icon_button_at(ui, cf_rect, settings.crossfade_enabled, BG_CARD, |p, r, c| {
+                                    paint_crossfade_icon(p, r, c)
+                                })
+                                .on_hover_text("Toggle overlapping crossfade")
+                                .clicked()
                                 {
                                     action.toggle_crossfade = true;
                                 }
                             },
                         );
-                    });
+                        },
+                    );
                 });
         });
 

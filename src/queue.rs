@@ -76,6 +76,29 @@ impl PlayQueue {
         }
     }
 
+    /// Moves the item at `from` so that it ends up at index `to` (drag-and-drop reorder).
+    /// Keeps `current_index` pointing at the same track.
+    pub fn move_to(&mut self, from: usize, to: usize) {
+        let len = self.items.len();
+        if from >= len || to >= len || from == to {
+            return;
+        }
+        let item = self.items.remove(from);
+        self.items.insert(to, item);
+        if let Some(curr) = self.current_index {
+            let new_curr = if curr == from {
+                to
+            } else if from < curr && curr <= to {
+                curr - 1
+            } else if to <= curr && curr < from {
+                curr + 1
+            } else {
+                curr
+            };
+            self.current_index = Some(new_curr);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.items.clear();
         self.current_index = None;

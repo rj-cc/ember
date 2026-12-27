@@ -650,6 +650,11 @@ impl eframe::App for EmberApp {
                 self.preload_next_standby();
                 self.save_queue_and_settings();
             }
+            ViewEvent::QueueMoveTo { from, to } => {
+                self.queue.move_to(from, to);
+                self.preload_next_standby();
+                self.save_queue_and_settings();
+            }
             ViewEvent::QueueRemove(idx) => {
                 self.queue.remove(idx);
                 self.preload_next_standby();

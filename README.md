@@ -9,7 +9,11 @@
 </p>
 
 <p align="center">
-  <img src="screenshots/compact_home_fire_icon_sliders.png" alt="Ember home screen" width="860">
+  <img src="screenshots/home_new_ui.png" alt="Ember home screen" width="860">
+</p>
+
+<p align="center">
+  <img src="screenshots/queue_three_songs.png" alt="Ember playback queue" width="860">
 </p>
 
 ## Description
@@ -26,7 +30,7 @@ Ember plays MP3, FLAC, WAV, M4A, AAC, OGG, and Opus files. It watches the main m
 
 Ember is a portable Windows app. Download the `.exe` and open it.
 
-1. Open the [Ember releases](https://github.com/rj-cc/ember/releases) page and download [ember.exe](https://github.com/rj-cc/ember/releases/download/v0.1.0/ember.exe).
+1. Open the [Ember releases](https://github.com/rj-cc/ember/releases) page and download [ember.exe](https://github.com/rj-cc/ember/releases/download/v0.1.1/ember.exe).
 2. Put the file in any folder you like.
 3. Double-click `ember.exe` to open Ember.
 

@@ -12,7 +12,7 @@ use crate::db::{AppSettings, HistoryEntry, UserPlaylist};
 use crate::library::{LibraryTrack, MusicLibrary};
 use crate::queue::PlayQueue;
 use crate::ui::theme::{
-    format_time, icon_button, paint_chevron_icon, paint_close_icon, paint_ember_logo,
+    format_time, icon_button, paint_close_icon, paint_ember_logo,
     paint_fallback_artwork, paint_heart_icon, visible_slider, ACCENT, ACCENT_SOFT, BG_CARD,
     BG_CARD_HOVER, BG_INPUT, BG_MAIN, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
@@ -45,6 +45,7 @@ pub enum ViewEvent {
     QueueJump(usize),
     QueueMoveUp(usize),
     QueueMoveDown(usize),
+    QueueMoveTo { from: usize, to: usize },
     QueueRemove(usize),
     QueueClear,
     Navigate(NavPage),
@@ -81,7 +82,7 @@ pub fn show_main_content(
                 .inner_margin(Margin::symmetric(18, 14)),
         )
         .show(ctx, |ui| {
-            ScrollArea::vertical().show(ui, |ui| {
+            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(err) = &vc.snap.last_error {
                     Frame::NONE
                         .fill(Color32::from_rgb(56, 20, 16))
@@ -323,35 +324,35 @@ fn show_explore(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 
     ui.label(RichText::new("Artists").size(18.0).strong().color(TEXT_PRIMARY));
     ui.add_space(10.0);
-    ui.horizontal_wrapped(|ui| {
-        for artist in &vc.library.artists {
-            let tex = artist.track_paths.iter().find_map(|p| vc.textures.get(p));
-            if media_card(
-                ui,
-                &artist.name,
-                &format!("{} tracks · {} albums", artist.track_paths.len(), artist.album_titles.len()),
-                tex,
-            ) {
-                event = ViewEvent::Navigate(NavPage::Artist(artist.name.clone()));
-            }
-        }
-    });
+    let artists = &vc.library.artists;
+    if let Some(i) = spread_card_grid(ui, artists.len(), |ui, i| {
+        let artist = &artists[i];
+        let tex = artist.track_paths.iter().find_map(|p| vc.textures.get(p));
+        media_card(
+            ui,
+            &artist.name,
+            &format!("{} tracks · {} albums", artist.track_paths.len(), artist.album_titles.len()),
+            tex,
+        )
+    }) {
+        event = ViewEvent::Navigate(NavPage::Artist(artists[i].name.clone()));
+    }
 
     ui.add_space(24.0);
 
     ui.label(RichText::new("Albums").size(18.0).strong().color(TEXT_PRIMARY));
     ui.add_space(10.0);
-    ui.horizontal_wrapped(|ui| {
-        for album in &vc.library.albums {
-            let tex = album.track_paths.iter().find_map(|p| vc.textures.get(p));
-            if media_card(ui, &album.title, &album.artist, tex) {
-                event = ViewEvent::Navigate(NavPage::Album {
-                    title: album.title.clone(),
-                    artist: album.artist.clone(),
-                });
-            }
-        }
-    });
+    let albums = &vc.library.albums;
+    if let Some(i) = spread_card_grid(ui, albums.len(), |ui, i| {
+        let album = &albums[i];
+        let tex = album.track_paths.iter().find_map(|p| vc.textures.get(p));
+        media_card(ui, &album.title, &album.artist, tex)
+    }) {
+        event = ViewEvent::Navigate(NavPage::Album {
+            title: albums[i].title.clone(),
+            artist: albums[i].artist.clone(),
+        });
+    }
 
     event
 }
@@ -541,6 +542,12 @@ fn show_queue(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
         return event;
     }
 
+    // Index of the queue row being dragged, if any.
+    #[derive(Clone, Copy)]
+    struct QueueDrag(usize);
+
+    let dragging = egui::DragAndDrop::payload::<QueueDrag>(ui.ctx()).map(|d| d.0);
+
     for (idx, path) in vc.queue.items.iter().enumerate() {
         let is_current = vc.queue.current_index == Some(idx);
         let title = vc
@@ -561,17 +568,56 @@ fn show_queue(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
             .map(|t| t.metadata.artist.as_str())
             .unwrap_or("Local File");
 
-        Frame::NONE
+        let drop_hover = dragging.is_some_and(|from| from != idx);
+        let row = Frame::NONE
             .fill(if is_current { ACCENT_SOFT } else { BG_CARD })
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::symmetric(14, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{:>2}", idx + 1))
-                            .color(if is_current { ACCENT } else { TEXT_MUTED }),
+                    ui.set_min_height(26.0);
+
+                    // Drag handle: six dots. Drag a row onto another row to reorder.
+                    let (grip_rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 26.0), Sense::hover());
+                    let grip_id = ui.id().with(("queue_drag_handle", idx));
+                    let grip = ui
+                        .interact(grip_rect, grip_id, Sense::drag())
+                        .on_hover_text("Drag to reorder");
+                    if grip.dragged() {
+                        egui::DragAndDrop::set_payload(ui.ctx(), QueueDrag(idx));
+                    }
+                    if grip.hovered() || grip.dragged() {
+                        ui.ctx().set_cursor_icon(if grip.dragged() {
+                            egui::CursorIcon::Grabbing
+                        } else {
+                            egui::CursorIcon::Grab
+                        });
+                    }
+                    let dot_color = if grip.hovered() || grip.dragged() || dragging == Some(idx) {
+                        TEXT_PRIMARY
+                    } else {
+                        TEXT_MUTED
+                    };
+                    let gc = grip_rect.center();
+                    for dx in [-3.0_f32, 3.0] {
+                        for dy in [-7.0_f32, 0.0, 7.0] {
+                            ui.painter()
+                                .circle_filled(Pos2::new(gc.x + dx, gc.y + dy), 1.6, dot_color);
+                        }
+                    }
+
+                    // Fixed-width, right-aligned number column, vertically centered with the title.
+                    let (num_rect, _) = ui.allocate_exact_size(Vec2::new(30.0, 26.0), Sense::hover());
+                    ui.painter().text(
+                        Pos2::new(num_rect.right() - 4.0, num_rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        format!("{}", idx + 1),
+                        egui::FontId::proportional(14.0),
+                        if is_current { ACCENT } else { TEXT_SECONDARY },
                     );
+                    ui.add_space(6.0);
+
                     if ui
                         .add(
                             Button::new(
@@ -595,23 +641,45 @@ fn show_queue(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
                         {
                             event = ViewEvent::QueueRemove(idx);
                         }
-                        if idx + 1 < vc.queue.items.len()
-                            && icon_button(ui, 22.0, |p, r, c| paint_chevron_icon(p, r, false, c), TEXT_SECONDARY)
-                                .on_hover_text("Move down")
-                                .clicked()
-                        {
-                            event = ViewEvent::QueueMoveDown(idx);
-                        }
-                        if idx > 0
-                            && icon_button(ui, 22.0, |p, r, c| paint_chevron_icon(p, r, true, c), TEXT_SECONDARY)
-                                .on_hover_text("Move up")
-                                .clicked()
-                        {
-                            event = ViewEvent::QueueMoveUp(idx);
-                        }
                     });
                 });
             });
+
+        let row_resp = row.response;
+        // Dragging anywhere on the row (except the remove button) starts a reorder.
+        // A plain click still reaches the title button and jumps to that song.
+        let remove_zone = Rect::from_min_max(
+            Pos2::new(row_resp.rect.right() - 44.0, row_resp.rect.top()),
+            row_resp.rect.right_bottom(),
+        );
+        let press_origin = ui.input(|i| i.pointer.press_origin());
+        let row_drag = ui.input(|i| i.pointer.is_decidedly_dragging())
+            && press_origin.is_some_and(|o| row_resp.rect.contains(o) && !remove_zone.contains(o));
+        if row_drag {
+            egui::DragAndDrop::set_payload(ui.ctx(), QueueDrag(idx));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        if drop_hover && row_resp.contains_pointer() {
+            ui.painter().rect_stroke(
+                row_resp.rect,
+                CornerRadius::same(8),
+                Stroke::new(1.5_f32, ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            // Insertion marker on the side the dragged row will land.
+            if let Some(from) = dragging {
+                let y = if from > idx { row_resp.rect.top() - 2.0 } else { row_resp.rect.bottom() + 2.0 };
+                ui.painter().line_segment(
+                    [Pos2::new(row_resp.rect.left(), y), Pos2::new(row_resp.rect.right(), y)],
+                    Stroke::new(2.0_f32, ACCENT),
+                );
+            }
+        }
+        if let Some(QueueDrag(from)) = row_resp.dnd_release_payload::<QueueDrag>().map(|p| *p) {
+            if from != idx {
+                event = ViewEvent::QueueMoveTo { from, to: idx };
+            }
+        }
         ui.add_space(4.0);
     }
 
@@ -1081,13 +1149,58 @@ fn split_detail_page(
     event
 }
 
+const MEDIA_CARD_SIZE: Vec2 = Vec2::new(136.0, 176.0);
+
+/// Lays out fixed-size media cards in a left-aligned grid across the full
+/// content width. Neighboring cards keep a small, constant gap, and a row holds
+/// as many cards as fit before wrapping. Extra space stays on the right, free
+/// for more cards.
+/// Returns the index of the clicked card, if any.
+fn spread_card_grid(
+    ui: &mut egui::Ui,
+    count: usize,
+    mut draw: impl FnMut(&mut egui::Ui, usize) -> bool,
+) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let card = MEDIA_CARD_SIZE;
+    let gap = 12.0;
+    let avail = ui.available_width().max(card.x);
+    let cols = (((avail + gap) / (card.x + gap)).floor() as usize).max(1);
+    let mut clicked = None;
+
+    let mut i = 0;
+    while i < count {
+        let row_len = (count - i).min(cols);
+        let (row_rect, _) = ui.allocate_exact_size(Vec2::new(avail, card.y), Sense::hover());
+        for c in 0..row_len {
+            let x = c as f32 * (card.x + gap);
+            let rect = Rect::from_min_size(Pos2::new(row_rect.left() + x, row_rect.top()), card);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Min)),
+            );
+            if draw(&mut child, i + c) {
+                clicked = Some(i + c);
+            }
+        }
+        i += row_len;
+        if i < count {
+            ui.add_space(gap);
+        }
+    }
+    clicked
+}
+
 fn media_card(
     ui: &mut egui::Ui,
     title: &str,
     subtitle: &str,
     cover: Option<&TextureHandle>,
 ) -> bool {
-    let card_size = Vec2::new(136.0, 176.0);
+    let card_size = MEDIA_CARD_SIZE;
     let (rect, resp) = ui.allocate_exact_size(card_size, Sense::click());
     let fill = if resp.hovered() { BG_CARD_HOVER } else { BG_CARD };
     ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
