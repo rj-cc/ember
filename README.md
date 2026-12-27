@@ -1,8 +1,20 @@
-# Ember
+<p align="center">
+  <img src="assets/ember-fire-256.png" width="96" alt="Ember fire icon">
+</p>
 
-Ember is a native desktop music player for local audio files. It uses a black-and-orange interface and keeps your music on your computer.
+<h1 align="center">Ember</h1>
+
+<p align="center">
+  A portable desktop music player for the songs already on your computer.
+</p>
+
+<p align="center">
+  <img src="screenshots/compact_home_fire_icon_sliders.png" alt="Ember home screen" width="860">
+</p>
 
 ## Description
+
+Ember plays local audio files in a black-and-orange desktop window. Your music stays in your own folders.
 
 Choose one main music folder. Songs in the root of that folder stay visible and playable. Each subfolder that contains music becomes a folder playlist named after the folder.
 
@@ -10,63 +22,49 @@ You can also create playlists inside the app. Those playlists point at songs wit
 
 Ember plays MP3, FLAC, WAV, M4A, AAC, OGG, and Opus files. It watches the main music folder and updates the library when files are added, removed, moved, or renamed.
 
-## Features
+## Download
 
-- Home, Explore, Library, search, liked songs, listening history, and a play queue
-- Folder playlists from subfolders, plus custom playlists created in the app
-- Add to Queue and Add to Playlist on each song
-- Overlapping crossfade when a song ends and when you press Next or Previous
-- DJ mode, which filters the outgoing song and the incoming song during a transition
-- Gapless playback when crossfade is off
-- Volume leveling
-- Previous restarts the current song after a short threshold, otherwise it goes to the previous song
+Ember is a portable Windows app. Download the `.exe` and open it.
 
-## Stack
+1. Download [ember.exe](https://github.com/rj-cc/ember/raw/main/dist/ember.exe).
+2. Put the file in any folder you like.
+3. Double-click `ember.exe` to open Ember.
 
-- Rust
-- egui and eframe for the desktop window and interface
-- Symphonia and symphonia-opus for audio decoding
-- cpal for audio output
-- Lofty for tags and embedded artwork
-- SQLite through rusqlite, with SQLite bundled
-- notify and walkdir for folder scanning and watching
+There is no installer and no setup wizard. To remove Ember, delete `ember.exe`.
 
 ## How to use
 
-1. Install [Rust](https://www.rust-lang.org/tools/install).
-2. Open this folder in your IDE, or open a terminal here.
-3. Run the app:
+1. Click **Change Folder** and choose your main music folder.
+2. Play a song from **Home** or **Library**.
+3. Use **Add to Queue** to play a song later.
+4. Use **Add to Playlist** to put a song in a playlist. If you have no playlist yet, this can create one.
+5. Use the seek bar above the player controls to move through a song, and the volume slider on the right.
+6. Open **Audio Settings** to change crossfade, DJ mode, gapless playback, and volume leveling.
 
-```bash
-cargo run --release
-```
+## Features
 
-4. Click **Change Folder** and choose your main music folder.
-5. Play a song from Home or Library.
-6. Use **Add to Queue** to play a song later, or **Add to Playlist** to put it in a playlist. If you have no playlist yet, **Add to Playlist** can create one.
-7. Use the seek bar above the player controls, and the volume slider on the right.
-8. Open **Audio Settings** to change crossfade, DJ mode, gapless playback, and volume leveling.
+| Feature | What it does |
+| --- | --- |
+| Local library | Plays songs from one main music folder |
+| Folder playlists | Turns each subfolder with music into a playlist |
+| In-app playlists | Saves playlists without moving or copying files |
+| Library views | Home, Explore, Library, search, liked songs, history, and queue |
+| Crossfade | Blends songs when one ends, and when you press Next or Previous |
+| DJ mode | Filters the outgoing song and the incoming song during a transition |
+| Gapless playback | Plays the next song without a gap when crossfade is off |
+| Volume leveling | Evens out loudness between songs |
 
-You can also start Ember with a folder or a single file:
+## Stack
 
-```bash
-cargo run --release -- --music-dir /path/to/Music
-```
-
-### Windows
-
-On Windows, install the MSVC toolchain and Visual Studio Build Tools, then run:
-
-```powershell
-cargo build --release
-.\target\release\ember.exe
-```
-
-## Tests
-
-```bash
-cargo test
-```
+| Part | Used for |
+| --- | --- |
+| Rust | The application |
+| egui and eframe | The desktop window and interface |
+| Symphonia and symphonia-opus | Audio decoding |
+| cpal | Audio output |
+| Lofty | Tags and embedded artwork |
+| SQLite, through rusqlite | Saved library data, playlists, and settings |
+| notify and walkdir | Folder scanning and watching |
 
 ## License
 
