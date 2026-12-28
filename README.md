@@ -72,4 +72,6 @@ There is no installer and no setup wizard. To remove Ember, delete `ember.exe`.
 
 ## License
 
-No license has been chosen yet.
+Ember's own code is under the MIT License. See [LICENSE](LICENSE).
+
+The MIT License covers Ember's own code only. It does not relicense third-party libraries. Those libraries keep the licenses declared by their authors. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
