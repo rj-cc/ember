@@ -1,13 +1,17 @@
 use egui::{
-    Align, Button, Color32, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea, Sense,
-    Stroke, TextEdit, Vec2,
+    Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Vec2,
 };
+use shadcn_egui::components::button::{Button, ButtonSize, ButtonVariant};
+use shadcn_egui::components::input::Input;
+use shadcn_egui::components::separator::Separator;
+use shadcn_egui::icons::phosphor;
 
 use crate::db::UserPlaylist;
 use crate::library::FolderPlaylist;
 use crate::ui::theme::{
-    paint_ember_logo, paint_explore_icon, paint_home_icon, paint_library_icon, ACCENT, ACCENT_SOFT,
-    BG_CARD_HOVER, BG_INPUT, BG_SIDEBAR, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    draw_ember_logo, icon, ACCENT, ACCENT_SOFT, BG_CARD_HOVER, BG_SIDEBAR, BORDER_SUBTLE,
+    FONT_BODY, FONT_CAPTION, RADIUS_DEFAULT, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::ui::NavPage;
 
@@ -16,7 +20,7 @@ pub struct SidebarAction {
 }
 
 pub fn show_sidebar(
-    ctx: &egui::Context,
+    ui: &mut egui::Ui,
     active: &mut NavPage,
     folder_playlists: &[FolderPlaylist],
     user_playlists: &[UserPlaylist],
@@ -27,21 +31,22 @@ pub fn show_sidebar(
 ) -> SidebarAction {
     let mut create_playlist_name = None;
 
-    egui::SidePanel::left("ember_sidebar")
-        .resizable(false)
-        .exact_width(196.0)
+    egui::Panel::left("ember_sidebar")
+        .resizable(true)
+        .default_size(216.0)
+        .size_range(180.0..=300.0)
         .frame(
             Frame::NONE
                 .fill(BG_SIDEBAR)
-                .inner_margin(Margin::symmetric(10, 10))
+                .inner_margin(Margin::symmetric(12, 12))
                 .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
         )
-        .show(ctx, |ui| {
-            // Brand header
+        .show(ui, |ui| {
+            // Brand header with approved Ember Mega Charizard Y logo
             ui.horizontal(|ui| {
-                let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-                paint_ember_logo(ui.painter(), logo_rect);
-                ui.add_space(6.0);
+                let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                draw_ember_logo(ui, logo_rect);
+                ui.add_space(SPACE_SM);
                 ui.label(
                     RichText::new("Ember")
                         .size(18.0)
@@ -50,30 +55,66 @@ pub fn show_sidebar(
                 );
             });
 
-            ui.add_space(10.0);
+            ui.add_space(SPACE_MD);
 
-            nav_item(ui, "Home", NavPage::Home, active, paint_home_icon);
-            ui.add_space(3.0);
-            nav_item(ui, "Explore", NavPage::Explore, active, paint_explore_icon);
-            ui.add_space(3.0);
-            nav_item(ui, "Library", NavPage::Library, active, paint_library_icon);
+            sidebar_nav_row(ui, phosphor::HOUSE, "Home", None, NavPage::Home, active);
+            ui.add_space(2.0);
+            sidebar_nav_row(ui, phosphor::COMPASS, "Explore", None, NavPage::Explore, active);
+            ui.add_space(2.0);
+            sidebar_nav_row(ui, phosphor::BOOKS, "Library", None, NavPage::Library, active);
 
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(8.0);
+            ui.add_space(SPACE_XS);
+            ui.add(Separator::new());
+            ui.add_space(SPACE_XS);
 
-            compact_nav_item(ui, "Liked Songs", Some(liked_count), NavPage::Liked, active);
-            compact_nav_item(ui, "History", None, NavPage::History, active);
-            compact_nav_item(ui, "Queue", Some(queue_count), NavPage::Queue, active);
-            compact_nav_item(ui, "Audio Settings", None, NavPage::Settings, active);
+            sidebar_nav_row(
+                ui,
+                phosphor::HEART,
+                "Liked Songs",
+                Some(liked_count),
+                NavPage::Liked,
+                active,
+            );
+            ui.add_space(2.0);
+            sidebar_nav_row(
+                ui,
+                phosphor::CLOCK_COUNTER_CLOCKWISE,
+                "History",
+                None,
+                NavPage::History,
+                active,
+            );
+            ui.add_space(2.0);
+            sidebar_nav_row(
+                ui,
+                phosphor::QUEUE,
+                "Queue",
+                Some(queue_count),
+                NavPage::Queue,
+                active,
+            );
+            ui.add_space(2.0);
+            sidebar_nav_row(
+                ui,
+                phosphor::SLIDERS_HORIZONTAL,
+                "Audio Settings",
+                None,
+                NavPage::Settings,
+                active,
+            );
 
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(8.0);
+            ui.add_space(SPACE_SM);
+            ui.add(Separator::new());
+            ui.add_space(SPACE_SM);
+
+            // Reserve dedicated footer space so the scroll area NEVER overlaps the version label.
+            let footer_h = 38.0;
+            let scroll_h = (ui.available_height() - footer_h).max(60.0);
 
             ScrollArea::vertical()
                 .id_salt("sidebar_playlists_scroll")
-                .max_height((ui.available_height() - 24.0).max(80.0))
+                .max_height(scroll_h)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
                     // User playlists header + quick create
                     ui.horizontal(|ui| {
@@ -84,12 +125,15 @@ pub fn show_sidebar(
                                 .color(TEXT_MUTED),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let plus_btn = Button::new(
-                                RichText::new("+ New").size(11.0).strong().color(ACCENT),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE);
-                            if ui.add(plus_btn).clicked() {
+                            if ui
+                                .add(
+                                    Button::new("New")
+                                        .icon(phosphor::PLUS)
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Xs),
+                                )
+                                .clicked()
+                            {
                                 *creating_playlist = !*creating_playlist;
                                 new_playlist_draft.clear();
                             }
@@ -97,105 +141,81 @@ pub fn show_sidebar(
                     });
 
                     if *creating_playlist {
-                        ui.add_space(4.0);
-                        Frame::NONE
-                            .fill(BG_INPUT)
-                            .corner_radius(CornerRadius::same(6))
-                            .stroke(Stroke::new(1.0_f32, ACCENT))
-                            .inner_margin(Margin::symmetric(8, 4))
-                            .show(ui, |ui| {
-                                let resp = ui.add(
-                                    TextEdit::singleline(new_playlist_draft)
-                                        .frame(false)
-                                        .hint_text("Playlist name...")
-                                        .desired_width(f32::INFINITY),
-                                );
-                                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                    let trimmed = new_playlist_draft.trim().to_string();
-                                    if !trimmed.is_empty() {
-                                        create_playlist_name = Some(trimmed);
-                                        *creating_playlist = false;
-                                        new_playlist_draft.clear();
-                                    }
-                                }
-                            });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add(
-                                    Button::new(RichText::new("Create").size(11.5).color(Color32::BLACK).strong())
-                                        .fill(ACCENT)
-                                        .corner_radius(CornerRadius::same(6)),
-                                )
-                                .clicked()
-                            {
-                                let trimmed = new_playlist_draft.trim().to_string();
-                                if !trimmed.is_empty() {
-                                    create_playlist_name = Some(trimmed);
-                                    *creating_playlist = false;
-                                    new_playlist_draft.clear();
-                                }
-                            }
-                            if ui
-                                .add(Button::new(RichText::new("Cancel").size(11.5)))
-                                .clicked()
-                            {
+                        ui.add_space(SPACE_XS);
+                        let resp = ui.add(
+                            Input::new(new_playlist_draft)
+                                .hint("Playlist name...")
+                                .id_salt("new_playlist_input"),
+                        );
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            let trimmed = new_playlist_draft.trim().to_string();
+                            if !trimmed.is_empty() {
+                                create_playlist_name = Some(trimmed);
                                 *creating_playlist = false;
                                 new_playlist_draft.clear();
                             }
-                        });
+                        }
+                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            *creating_playlist = false;
+                            new_playlist_draft.clear();
+                        }
+                        ui.add_space(SPACE_XS);
                     }
 
-                    ui.add_space(4.0);
-                    if user_playlists.is_empty() && !*creating_playlist {
+                    ui.add_space(SPACE_XS);
+                    if user_playlists.is_empty() {
                         ui.label(
                             RichText::new("No custom playlists yet")
-                                .size(12.0)
+                                .size(FONT_CAPTION)
                                 .color(TEXT_MUTED),
                         );
                     } else {
                         for pl in user_playlists {
-                            compact_nav_item(
+                            let target = NavPage::UserPlaylist(pl.id);
+                            sidebar_nav_row(
                                 ui,
+                                phosphor::PLAYLIST,
                                 &pl.name,
                                 Some(pl.track_paths.len()),
-                                NavPage::UserPlaylist(pl.id),
+                                target,
                                 active,
                             );
+                            ui.add_space(2.0);
                         }
                     }
 
-                    ui.add_space(14.0);
-                    ui.label(
-                        RichText::new("FOLDER PLAYLISTS")
-                            .size(11.0)
-                            .strong()
-                            .color(TEXT_MUTED),
-                    );
-                    ui.add_space(4.0);
-                    if folder_playlists.is_empty() {
+                    if !folder_playlists.is_empty() {
+                        ui.add_space(SPACE_MD);
                         ui.label(
-                            RichText::new("Subfolders with music appear here")
-                                .size(12.0)
+                            RichText::new("FOLDER PLAYLISTS")
+                                .size(11.0)
+                                .strong()
                                 .color(TEXT_MUTED),
                         );
-                    } else {
-                        for pl in folder_playlists {
-                            compact_nav_item(
+                        ui.add_space(SPACE_XS);
+                        for fp in folder_playlists {
+                            let target = NavPage::FolderPlaylist(fp.name.clone());
+                            sidebar_nav_row(
                                 ui,
-                                &pl.name,
-                                Some(pl.track_paths.len()),
-                                NavPage::FolderPlaylist(pl.name.clone()),
+                                phosphor::FOLDER,
+                                &fp.name,
+                                Some(fp.track_paths.len()),
+                                target,
                                 active,
                             );
+                            ui.add_space(2.0);
                         }
                     }
                 });
 
-            ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+            // Clean, non-overlapping footer with real package version
+            ui.add_space(SPACE_XS);
+            ui.add(Separator::new());
+            ui.add_space(SPACE_XS);
+            ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Ember 1.0")
-                        .size(11.0)
+                    RichText::new(concat!("Ember ", env!("CARGO_PKG_VERSION")))
+                        .size(FONT_CAPTION)
                         .color(TEXT_MUTED),
                 );
             });
@@ -206,101 +226,91 @@ pub fn show_sidebar(
     }
 }
 
-fn nav_item(
+fn sidebar_nav_row(
     ui: &mut egui::Ui,
+    ic: shadcn_egui::Icon,
     label: &str,
-    page: NavPage,
-    active: &mut NavPage,
-    paint_icon: fn(&egui::Painter, egui::Rect, Color32),
-) {
-    let is_selected = *active == page;
-    let desired = Vec2::new(ui.available_width(), 32.0);
-    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
-
-    let fill = if is_selected {
-        ACCENT_SOFT
-    } else if response.hovered() {
-        BG_CARD_HOVER
-    } else {
-        Color32::TRANSPARENT
-    };
-
-    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-
-    if is_selected {
-        let indicator = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 2.0, rect.top() + 8.0),
-            Vec2::new(3.0, rect.height() - 16.0),
-        );
-        ui.painter().rect_filled(indicator, CornerRadius::same(2), ACCENT);
-    }
-
-    let icon_color = if is_selected { ACCENT } else { TEXT_SECONDARY };
-    let text_color = if is_selected { TEXT_PRIMARY } else { TEXT_SECONDARY };
-
-    let icon_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 24.0, rect.center().y),
-        Vec2::splat(17.0),
-    );
-    paint_icon(ui.painter(), icon_rect, icon_color);
-
-    ui.painter().text(
-        egui::pos2(rect.left() + 44.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(14.0),
-        text_color,
-    );
-
-    if response.clicked() {
-        *active = page;
-    }
-}
-
-fn compact_nav_item(
-    ui: &mut egui::Ui,
-    label: &str,
-    badge: Option<usize>,
+    count: Option<usize>,
     target: NavPage,
     active: &mut NavPage,
 ) {
-    let selected = *active == target;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::click());
-    let fill = if selected {
+    let is_active = *active == target;
+    let width = ui.available_width();
+    let row_h = 29.0;
+
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, row_h), Sense::click());
+    let bg = if is_active {
         ACCENT_SOFT
     } else if resp.hovered() {
         BG_CARD_HOVER
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    if selected {
-        let bar = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 2.0, rect.top() + 6.0),
-            Vec2::new(3.0, rect.height() - 12.0),
-        );
-        ui.painter().rect_filled(bar, CornerRadius::same(2), ACCENT);
+
+    if bg != Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_DEFAULT as u8), bg);
     }
-
-    ui.painter().text(
-        egui::pos2(rect.left() + 12.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(13.0),
-        if selected { TEXT_PRIMARY } else { TEXT_SECONDARY },
-    );
-
-    if let Some(n) = badge {
-        ui.painter().text(
-            egui::pos2(rect.right() - 10.0, rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            format!("{n}"),
-            egui::FontId::proportional(11.0),
-            TEXT_MUTED,
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(RADIUS_DEFAULT as u8),
+            Stroke::new(1.5, ACCENT),
+            egui::StrokeKind::Inside,
         );
     }
 
+    let icon_color = if is_active {
+        ACCENT
+    } else if resp.hovered() {
+        TEXT_PRIMARY
+    } else {
+        TEXT_SECONDARY
+    };
+    let text_color = if is_active || resp.hovered() {
+        TEXT_PRIMARY
+    } else {
+        TEXT_SECONDARY
+    };
+
+    let inner = rect.shrink2(Vec2::new(10.0, 0.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        ui.horizontal_centered(|ui| {
+            icon(ui, ic, 16.0, icon_color);
+            ui.add_space(SPACE_SM);
+            let mut rt = RichText::new(truncate(label, 18))
+                .size(FONT_BODY)
+                .color(text_color);
+            if is_active {
+                rt = rt.strong();
+            }
+            ui.label(rt);
+            if let Some(c) = count {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(c.to_string())
+                            .size(FONT_CAPTION)
+                            .color(if is_active { ACCENT } else { TEXT_MUTED }),
+                    );
+                });
+            }
+        });
+    });
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     if resp.clicked() {
         *active = target;
+    }
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
     }
 }

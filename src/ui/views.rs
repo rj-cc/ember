@@ -2,9 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use egui::{
-    Button, Checkbox, Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, ScrollArea,
-    Sense, Stroke, TextEdit, TextureHandle, Vec2,
+    Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, ScrollArea,
+    Sense, Stroke, TextureHandle, Vec2,
 };
+use shadcn_egui::components::button::{Button as ShadButton, ButtonSize, ButtonVariant};
+use shadcn_egui::components::input::Input;
+use shadcn_egui::components::switch::Switch;
+use shadcn_egui::components::tabs::Tabs;
+use shadcn_egui::icons::phosphor;
 
 use crate::audio::output::OutputBackend;
 use crate::audio::PlaybackSnapshot;
@@ -12,9 +17,10 @@ use crate::db::{AppSettings, HistoryEntry, UserPlaylist};
 use crate::library::{LibraryTrack, MusicLibrary};
 use crate::queue::PlayQueue;
 use crate::ui::theme::{
-    format_time, icon_button, paint_close_icon, paint_ember_logo,
-    paint_fallback_artwork, paint_heart_icon, visible_slider, ACCENT, ACCENT_SOFT, BG_CARD,
-    BG_CARD_HOVER, BG_INPUT, BG_MAIN, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    draw_ember_logo, format_time, paint_fallback_artwork, visible_slider, ACCENT,
+    ACCENT_SOFT, BG_CARD, BG_CARD_HOVER, BG_MAIN, BORDER_SUBTLE, FONT_BODY, FONT_CAPTION,
+    FONT_SECTION, FONT_TITLE, RADIUS_DEFAULT, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
+    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::ui::{LibraryTab, NavPage};
 
@@ -68,7 +74,7 @@ pub struct ViewContext<'a> {
 }
 
 pub fn show_main_content(
-    ctx: &egui::Context,
+    ui: &mut egui::Ui,
     vc: &ViewContext<'_>,
     settings: &mut AppSettings,
     rename_draft: &mut String,
@@ -79,9 +85,9 @@ pub fn show_main_content(
         .frame(
             Frame::NONE
                 .fill(BG_MAIN)
-                .inner_margin(Margin::symmetric(18, 14)),
+                .inner_margin(Margin::symmetric(24, 16)),
         )
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(err) = &vc.snap.last_error {
                     Frame::NONE
@@ -132,19 +138,19 @@ fn show_home(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     let mut event = ViewEvent::None;
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Home").size(21.0).strong().color(TEXT_PRIMARY));
+        ui.label(RichText::new("Home").size(FONT_TITLE).strong().color(TEXT_PRIMARY));
         if let Some(root) = &vc.library.root_dir {
-            ui.add_space(12.0);
+            ui.add_space(SPACE_MD);
             ui.label(
                 RichText::new(format!(
-                    "{} · {} songs · {} folder playlists",
-                    root.display(),
+                    "{} songs · {} folder playlists",
                     vc.library.available_tracks().len(),
                     vc.library.folder_playlists.len()
                 ))
-                .size(12.5)
+                .size(FONT_CAPTION)
                 .color(TEXT_MUTED),
-            );
+            )
+            .on_hover_text(format!("Music folder: {}", root.display()));
         }
     });
     ui.add_space(18.0);
@@ -153,18 +159,18 @@ fn show_home(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
         Frame::NONE
             .fill(BG_CARD)
             .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(14))
+            .corner_radius(CornerRadius::same(RADIUS_DEFAULT as u8))
             .inner_margin(Margin::same(28))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
-                    paint_ember_logo(ui.painter(), logo_rect);
+                    draw_ember_logo(ui, logo_rect);
                     ui.add_space(20.0);
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("Welcome to Ember")
-                                .size(22.0)
+                                .size(FONT_TITLE)
                                 .strong()
                                 .color(TEXT_PRIMARY),
                         );
@@ -180,15 +186,9 @@ fn show_home(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
-                                    Button::new(
-                                        RichText::new("Select Music Folder")
-                                            .color(Color32::BLACK)
-                                            .strong()
-                                            .size(14.0),
-                                    )
-                                    .fill(ACCENT)
-                                    .corner_radius(CornerRadius::same(18))
-                                    .min_size(Vec2::new(172.0, 38.0)),
+                                    ShadButton::new("Select Music Folder")
+                                        .icon(phosphor::FOLDER_OPEN)
+                                        .variant(ButtonVariant::Default),
                                 )
                                 .clicked()
                             {
@@ -196,13 +196,9 @@ fn show_home(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
                             }
                             if ui
                                 .add(
-                                    Button::new(
-                                        RichText::new("Open Single File")
-                                            .color(TEXT_PRIMARY)
-                                            .size(13.5),
-                                    )
-                                    .corner_radius(CornerRadius::same(18))
-                                    .min_size(Vec2::new(140.0, 38.0)),
+                                    ShadButton::new("Open Single File")
+                                        .icon(phosphor::FILE_AUDIO)
+                                        .variant(ButtonVariant::Outline),
                                 )
                                 .clicked()
                             {
@@ -217,7 +213,7 @@ fn show_home(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 
     // Folder Playlists shelf
     if !vc.library.folder_playlists.is_empty() {
-        ui.label(RichText::new("Folder Playlists").size(18.0).strong().color(TEXT_PRIMARY));
+        ui.label(RichText::new("Folder Playlists").size(FONT_SECTION).strong().color(TEXT_PRIMARY));
         ui.add_space(10.0);
         ScrollArea::horizontal()
             .id_salt("home_folder_playlists")
@@ -242,7 +238,7 @@ fn show_home(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 
     // User Playlists shelf
     if !vc.user_playlists.is_empty() {
-        ui.label(RichText::new("Your Playlists").size(18.0).strong().color(TEXT_PRIMARY));
+        ui.label(RichText::new("Your Playlists").size(FONT_SECTION).strong().color(TEXT_PRIMARY));
         ui.add_space(10.0);
         ScrollArea::horizontal()
             .id_salt("home_user_playlists")
@@ -267,7 +263,7 @@ fn show_home(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 
     // Albums shelf
     if !vc.library.albums.is_empty() {
-        ui.label(RichText::new("Albums").size(18.0).strong().color(TEXT_PRIMARY));
+        ui.label(RichText::new("Albums").size(FONT_SECTION).strong().color(TEXT_PRIMARY));
         ui.add_space(10.0);
         ScrollArea::horizontal()
             .id_salt("home_albums")
@@ -291,7 +287,7 @@ fn show_home(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     // Quick Picks
     let songs = vc.library.available_tracks();
     if !songs.is_empty() {
-        ui.label(RichText::new("Quick Picks").size(18.0).strong().color(TEXT_PRIMARY));
+        ui.label(RichText::new("Quick Picks").size(FONT_SECTION).strong().color(TEXT_PRIMARY));
         ui.add_space(10.0);
         let list_paths: Vec<PathBuf> = songs.iter().take(15).map(|t| t.path().to_path_buf()).collect();
         for (idx, track) in songs.iter().take(15).enumerate() {
@@ -308,11 +304,11 @@ fn show_home(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 fn show_explore(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     let mut event = ViewEvent::None;
 
-    ui.label(RichText::new("Explore").size(26.0).strong().color(TEXT_PRIMARY));
+    ui.label(RichText::new("Explore").size(FONT_TITLE).strong().color(TEXT_PRIMARY));
     ui.add_space(4.0);
     ui.label(
         RichText::new("Browse your local music by artists and albums.")
-            .size(13.5)
+            .size(FONT_BODY)
             .color(TEXT_SECONDARY),
     );
     ui.add_space(20.0);
@@ -322,7 +318,7 @@ fn show_explore(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
         return event;
     }
 
-    ui.label(RichText::new("Artists").size(18.0).strong().color(TEXT_PRIMARY));
+    ui.label(RichText::new("Artists").size(FONT_SECTION).strong().color(TEXT_PRIMARY));
     ui.add_space(10.0);
     let artists = &vc.library.artists;
     if let Some(i) = spread_card_grid(ui, artists.len(), |ui, i| {
@@ -340,7 +336,7 @@ fn show_explore(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 
     ui.add_space(24.0);
 
-    ui.label(RichText::new("Albums").size(18.0).strong().color(TEXT_PRIMARY));
+    ui.label(RichText::new("Albums").size(FONT_SECTION).strong().color(TEXT_PRIMARY));
     ui.add_space(10.0);
     let albums = &vc.library.albums;
     if let Some(i) = spread_card_grid(ui, albums.len(), |ui, i| {
@@ -360,30 +356,25 @@ fn show_explore(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 fn show_library(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     let mut event = ViewEvent::None;
 
-    ui.label(RichText::new("Library").size(26.0).strong().color(TEXT_PRIMARY));
+    ui.label(RichText::new("Library").size(FONT_TITLE).strong().color(TEXT_PRIMARY));
     ui.add_space(12.0);
 
-    ui.horizontal(|ui| {
-        for (t, label) in [
-            (LibraryTab::Songs, "Songs"),
-            (LibraryTab::Playlists, "Playlists"),
-            (LibraryTab::Albums, "Albums"),
-            (LibraryTab::Artists, "Artists"),
-        ] {
-            let active = vc.library_tab == t;
-            let btn = Button::new(
-                RichText::new(label)
-                    .color(if active { Color32::BLACK } else { TEXT_PRIMARY })
-                    .strong(),
-            )
-            .fill(if active { ACCENT } else { BG_CARD })
-            .corner_radius(CornerRadius::same(16))
-            .min_size(Vec2::new(88.0, 32.0));
-            if ui.add(btn).clicked() {
-                event = ViewEvent::SwitchLibraryTab(t);
-            }
-        }
-    });
+    let mut tab_idx = match vc.library_tab {
+        LibraryTab::Songs => 0,
+        LibraryTab::Playlists => 1,
+        LibraryTab::Albums => 2,
+        LibraryTab::Artists => 3,
+    };
+    let prev_idx = tab_idx;
+    ui.add(Tabs::new(&mut tab_idx, &["Songs", "Playlists", "Albums", "Artists"]));
+    if tab_idx != prev_idx {
+        event = ViewEvent::SwitchLibraryTab(match tab_idx {
+            0 => LibraryTab::Songs,
+            1 => LibraryTab::Playlists,
+            2 => LibraryTab::Albums,
+            _ => LibraryTab::Artists,
+        });
+    }
 
     ui.add_space(18.0);
 
@@ -461,7 +452,7 @@ fn show_library(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 
 fn show_liked(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     let mut event = ViewEvent::None;
-    ui.label(RichText::new("Liked Songs").size(26.0).strong().color(TEXT_PRIMARY));
+    ui.label(RichText::new("Liked Songs").size(FONT_TITLE).strong().color(TEXT_PRIMARY));
     ui.add_space(14.0);
 
     let liked_tracks: Vec<&LibraryTrack> = vc
@@ -494,7 +485,7 @@ fn show_liked(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 
 fn show_history(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     let mut event = ViewEvent::None;
-    ui.label(RichText::new("Listening History").size(26.0).strong().color(TEXT_PRIMARY));
+    ui.label(RichText::new("Listening History").size(FONT_TITLE).strong().color(TEXT_PRIMARY));
     ui.add_space(14.0);
 
     if vc.history.is_empty() {
@@ -524,11 +515,16 @@ fn show_queue(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     let mut event = ViewEvent::None;
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Playback Queue").size(26.0).strong().color(TEXT_PRIMARY));
+        ui.label(RichText::new("Playback Queue").size(FONT_TITLE).strong().color(TEXT_PRIMARY));
         ui.add_space(12.0);
         if !vc.queue.items.is_empty() {
             if ui
-                .add(Button::new(RichText::new("Clear Queue").color(TEXT_SECONDARY)))
+                .add(
+                    ShadButton::new("Clear Queue")
+                        .icon(phosphor::TRASH)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm),
+                )
                 .clicked()
             {
                 event = ViewEvent::QueueClear;
@@ -580,7 +576,7 @@ fn show_queue(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 
                     // Drag handle: six dots. Drag a row onto another row to reorder.
                     let (grip_rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 26.0), Sense::hover());
-                    let grip_id = ui.id().with(("queue_drag_handle", idx));
+                    let grip_id = ui.scope_id().with(("queue_drag_handle", idx));
                     let grip = ui
                         .interact(grip_rect, grip_id, Sense::drag())
                         .on_hover_text("Drag to reorder");
@@ -620,8 +616,9 @@ fn show_queue(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
 
                     if ui
                         .add(
-                            Button::new(
+                            egui::Button::new(
                                 RichText::new(&title)
+                                    .size(FONT_BODY)
                                     .strong()
                                     .color(if is_current { ACCENT } else { TEXT_PRIMARY }),
                             )
@@ -632,11 +629,17 @@ fn show_queue(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
                     {
                         event = ViewEvent::QueueJump(idx);
                     }
-                    ui.label(RichText::new(artist).size(12.0).color(TEXT_SECONDARY));
+                    ui.label(RichText::new(artist).size(FONT_CAPTION).color(TEXT_SECONDARY));
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(ui, 22.0, |p, r, c| paint_close_icon(p, r, c), TEXT_SECONDARY)
-                            .on_hover_text("Remove")
+                        if ui
+                            .add(
+                                ShadButton::new("Remove")
+                                    .icon(phosphor::X)
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::IconSm),
+                            )
+                            .on_hover_text("Remove from queue")
                             .clicked()
                         {
                             event = ViewEvent::QueueRemove(idx);
@@ -693,13 +696,13 @@ fn show_settings(
 ) -> ViewEvent {
     let mut event = ViewEvent::None;
 
-    ui.label(RichText::new("Audio & Library Settings").size(26.0).strong().color(TEXT_PRIMARY));
+    ui.label(RichText::new("Audio & Library Settings").size(FONT_TITLE).strong().color(TEXT_PRIMARY));
     ui.add_space(18.0);
 
     Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(RADIUS_DEFAULT as u8))
         .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -715,9 +718,10 @@ fn show_settings(
             ui.add_space(10.0);
             if ui
                 .add(
-                    Button::new(RichText::new("Change Music Folder").color(Color32::BLACK).strong())
-                        .fill(ACCENT)
-                        .corner_radius(CornerRadius::same(16)),
+                    ShadButton::new("Change Music Folder")
+                        .icon(phosphor::FOLDER_OPEN)
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Sm),
                 )
                 .clicked()
             {
@@ -730,7 +734,7 @@ fn show_settings(
     Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(RADIUS_DEFAULT as u8))
         .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -739,15 +743,18 @@ fn show_settings(
 
             let mut changed = false;
 
-            if ui
-                .add(Checkbox::new(
-                    &mut settings.crossfade_enabled,
-                    "Overlapping Crossfade (auto end-of-track + manual Next & Previous)",
-                ))
-                .changed()
-            {
-                changed = true;
-            }
+            ui.horizontal(|ui| {
+                if ui.add(Switch::new(&mut settings.crossfade_enabled)).changed() {
+                    changed = true;
+                }
+                ui.add_space(SPACE_SM);
+                ui.label(
+                    RichText::new("Overlapping Crossfade (auto end-of-track + manual Next & Previous)")
+                        .size(FONT_BODY)
+                        .color(TEXT_PRIMARY),
+                );
+            });
+            ui.add_space(SPACE_XS);
 
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Crossfade Duration:").color(TEXT_SECONDARY));
@@ -763,35 +770,43 @@ fn show_settings(
                 );
             });
 
-            if ui
-                .add(Checkbox::new(
-                    &mut settings.dj_mode,
-                    "DJ Mode (Low-Pass sweep on outgoing deck + High-Pass sweep on incoming deck)",
-                ))
-                .changed()
-            {
-                changed = true;
-            }
-
-            if ui
-                .add(Checkbox::new(
-                    &mut settings.gapless,
-                    "Gapless Playback (active when Crossfade is off)",
-                ))
-                .changed()
-            {
-                changed = true;
-            }
-
-            if ui
-                .add(Checkbox::new(
-                    &mut settings.volume_leveling,
-                    "Volume Leveling (normalize track loudness to -14 dBFS RMS)",
-                ))
-                .changed()
-            {
-                changed = true;
-            }
+            ui.add_space(SPACE_XS);
+            ui.horizontal(|ui| {
+                if ui.add(Switch::new(&mut settings.dj_mode)).changed() {
+                    changed = true;
+                }
+                ui.add_space(SPACE_SM);
+                ui.label(
+                    RichText::new("DJ Mode (Low-Pass sweep on outgoing deck + High-Pass sweep on incoming deck)")
+                        .size(FONT_BODY)
+                        .color(TEXT_PRIMARY),
+                );
+            });
+            ui.add_space(SPACE_XS);
+            ui.horizontal(|ui| {
+                if ui.add(Switch::new(&mut settings.gapless)).changed() {
+                    changed = true;
+                }
+                ui.add_space(SPACE_SM);
+                ui.label(
+                    RichText::new("Gapless Playback (active when Crossfade is off)")
+                        .size(FONT_BODY)
+                        .color(TEXT_PRIMARY),
+                );
+            });
+            ui.add_space(SPACE_XS);
+            ui.horizontal(|ui| {
+                if ui.add(Switch::new(&mut settings.volume_leveling)).changed() {
+                    changed = true;
+                }
+                ui.add_space(SPACE_SM);
+                ui.label(
+                    RichText::new("Volume Leveling (normalize track loudness to -14 dBFS RMS)")
+                        .size(FONT_BODY)
+                        .color(TEXT_PRIMARY),
+                );
+            });
+            ui.add_space(SPACE_XS);
 
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Previous Restart Threshold:").color(TEXT_SECONDARY));
@@ -852,7 +867,7 @@ fn show_search_results(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     }
 
     if !res.track_paths.is_empty() {
-        ui.label(RichText::new("Songs").size(17.0).strong().color(TEXT_PRIMARY));
+        ui.label(RichText::new("Songs").size(FONT_SECTION).strong().color(TEXT_PRIMARY));
         ui.add_space(8.0);
         for (idx, path) in res.track_paths.iter().enumerate() {
             if let Some(track) = vc.library.tracks.get(path) {
@@ -866,7 +881,7 @@ fn show_search_results(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     }
 
     if !res.album_indices.is_empty() {
-        ui.label(RichText::new("Albums").size(17.0).strong().color(TEXT_PRIMARY));
+        ui.label(RichText::new("Albums").size(FONT_SECTION).strong().color(TEXT_PRIMARY));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             for &i in &res.album_indices {
@@ -884,7 +899,7 @@ fn show_search_results(ui: &mut egui::Ui, vc: &ViewContext<'_>) -> ViewEvent {
     }
 
     if !res.artist_indices.is_empty() {
-        ui.label(RichText::new("Artists").size(17.0).strong().color(TEXT_PRIMARY));
+        ui.label(RichText::new("Artists").size(FONT_SECTION).strong().color(TEXT_PRIMARY));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             for &i in &res.artist_indices {
@@ -955,20 +970,23 @@ fn show_user_playlist_detail(
     ui.separator();
     ui.add_space(10.0);
     ui.horizontal(|ui| {
-        Frame::NONE
-            .fill(BG_INPUT)
-            .corner_radius(CornerRadius::same(6))
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .inner_margin(Margin::symmetric(10, 5))
-            .show(ui, |ui| {
-                ui.add(
-                    TextEdit::singleline(rename_draft)
-                        .frame(false)
-                        .hint_text("Rename playlist...")
-                        .desired_width(180.0),
-                );
-            });
-        if ui.button("Rename").clicked() && !rename_draft.trim().is_empty() {
+        ui.spacing_mut().item_spacing.x = SPACE_SM;
+        ui.add(
+            Input::new(rename_draft)
+                .hint("Rename playlist...")
+                .max_width(220.0)
+                .id_salt(("rename_playlist", playlist_id)),
+        );
+        if ui
+            .add(
+                ShadButton::new("Rename")
+                    .icon(phosphor::PENCIL_SIMPLE)
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm),
+            )
+            .clicked()
+            && !rename_draft.trim().is_empty()
+        {
             event = ViewEvent::RenameUserPlaylist {
                 playlist_id,
                 new_name: rename_draft.trim().to_string(),
@@ -976,7 +994,12 @@ fn show_user_playlist_detail(
             rename_draft.clear();
         }
         if ui
-            .add(Button::new(RichText::new("Delete Playlist").color(Color32::from_rgb(255, 130, 120))))
+            .add(
+                ShadButton::new("Delete Playlist")
+                    .icon(phosphor::TRASH)
+                    .variant(ButtonVariant::Destructive)
+                    .size(ButtonSize::Sm),
+            )
             .clicked()
         {
             event = ViewEvent::DeleteUserPlaylist(playlist_id);
@@ -1077,19 +1100,19 @@ fn split_detail_page(
             ui.add_space(14.0);
             ui.label(RichText::new(kind).size(11.0).strong().color(ACCENT));
             ui.add_space(4.0);
-            ui.label(RichText::new(title).size(22.0).strong().color(TEXT_PRIMARY));
+            ui.label(RichText::new(title).size(FONT_TITLE).strong().color(TEXT_PRIMARY));
             ui.add_space(4.0);
-            ui.label(RichText::new(subtitle).size(12.5).color(TEXT_SECONDARY));
+            ui.label(RichText::new(subtitle).size(FONT_CAPTION).color(TEXT_SECONDARY));
             ui.add_space(14.0);
 
             if !playable_paths.is_empty() {
                 ui.horizontal(|ui| {
                     if ui
                         .add(
-                            Button::new(RichText::new("Play All").color(Color32::BLACK).strong())
-                                .fill(ACCENT)
-                                .corner_radius(CornerRadius::same(18))
-                                .min_size(Vec2::new(104.0, 36.0)),
+                            ShadButton::new("Play All")
+                                .icon(phosphor::PLAY)
+                                .variant(ButtonVariant::Default)
+                                .size(ButtonSize::Sm),
                         )
                         .clicked()
                     {
@@ -1101,9 +1124,10 @@ fn split_detail_page(
                     }
                     if ui
                         .add(
-                            Button::new(RichText::new("Shuffle").color(TEXT_PRIMARY))
-                                .corner_radius(CornerRadius::same(18))
-                                .min_size(Vec2::new(88.0, 36.0)),
+                            ShadButton::new("Shuffle")
+                                .icon(phosphor::SHUFFLE)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm),
                         )
                         .clicked()
                     {
@@ -1203,10 +1227,10 @@ fn media_card(
     let card_size = MEDIA_CARD_SIZE;
     let (rect, resp) = ui.allocate_exact_size(card_size, Sense::click());
     let fill = if resp.hovered() { BG_CARD_HOVER } else { BG_CARD };
-    ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(RADIUS_DEFAULT as u8), fill);
     ui.painter().rect_stroke(
         rect,
-        CornerRadius::same(10),
+        CornerRadius::same(RADIUS_DEFAULT as u8),
         Stroke::new(1.0_f32, if resp.hovered() { ACCENT } else { BORDER_SUBTLE }),
         egui::StrokeKind::Inside,
     );
@@ -1300,9 +1324,9 @@ fn track_row(
                     } else {
                         format!("{} (Unavailable)", track.metadata.title)
                     };
-                    let title_btn = Button::new(
+                    let title_btn = egui::Button::new(
                         RichText::new(title_label)
-                            .size(13.5)
+                            .size(FONT_BODY)
                             .strong()
                             .color(if !track.available {
                                 TEXT_MUTED
@@ -1327,89 +1351,113 @@ fn track_row(
                             "{} · {} · {}",
                             track.metadata.artist, track.metadata.album, folder_tag
                         ))
-                        .size(11.5)
+                        .size(FONT_CAPTION)
                         .color(TEXT_SECONDARY),
                     );
                 });
 
+                let row_hovered = ui.rect_contains_pointer(ui.max_rect());
+                let menu_id = ui.scope_id().with(("pl_menu_open", track.path()));
+                let menu_was_open = ui.ctx().data(|d| d.get_temp::<bool>(menu_id).unwrap_or(false));
+                let show_actions = row_hovered || is_current || menu_was_open;
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_SM;
                     ui.label(
                         RichText::new(format_time(track.metadata.duration_secs))
-                            .size(12.0)
+                            .size(FONT_CAPTION)
                             .color(TEXT_MUTED),
                     );
 
-                    if let Some((pid, pos)) = removable {
-                        if icon_button(ui, 22.0, |p, r, c| paint_close_icon(p, r, c), TEXT_SECONDARY)
-                            .on_hover_text("Remove from playlist")
-                            .clicked()
+                    if show_actions {
+                        if let Some((pid, pos)) = removable {
+                            if ui
+                                .add(
+                                    ShadButton::new("Remove")
+                                        .icon(phosphor::X)
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::IconSm),
+                                )
+                                .on_hover_text("Remove from playlist")
+                                .clicked()
+                            {
+                                event = ViewEvent::RemoveFromUserPlaylist {
+                                    playlist_id: pid,
+                                    position: pos,
+                                };
+                            }
+                        }
+
+                        let menu_resp = ui.menu_button(
+                            RichText::new("+ Playlist").size(FONT_CAPTION).color(TEXT_PRIMARY),
+                            |ui| {
+                                ui.set_min_width(170.0);
+                                if vc.user_playlists.is_empty() {
+                                    ui.label(
+                                        RichText::new("No playlists yet")
+                                            .size(FONT_CAPTION)
+                                            .color(TEXT_MUTED),
+                                    );
+                                }
+                                for pl in vc.user_playlists {
+                                    if ui.button(&pl.name).clicked() {
+                                        event = ViewEvent::AddToUserPlaylist {
+                                            playlist_id: pl.id,
+                                            track_path: track.path().to_path_buf(),
+                                        };
+                                        ui.close();
+                                    }
+                                }
+                                if !vc.user_playlists.is_empty() {
+                                    ui.separator();
+                                }
+                                if ui.button("+ New playlist and add").clicked() {
+                                    event = ViewEvent::CreatePlaylistWithTrack(track.path().to_path_buf());
+                                    ui.close();
+                                }
+                            },
+                        );
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(menu_id, menu_resp.inner.is_some());
+                        });
+                        menu_resp.response.on_hover_text("Add this song to a playlist");
+
+                        if track.available
+                            && ui
+                                .add(
+                                    ShadButton::new("Queue")
+                                        .icon(phosphor::PLUS)
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Xs),
+                                )
+                                .on_hover_text("Add this song to the end of the queue")
+                                .clicked()
                         {
-                            event = ViewEvent::RemoveFromUserPlaylist {
-                                playlist_id: pid,
-                                position: pos,
-                            };
+                            event = ViewEvent::Enqueue(track.path().to_path_buf());
                         }
                     }
 
-                    ui.menu_button(
-                        RichText::new("Add to Playlist").size(11.5).color(TEXT_PRIMARY),
-                        |ui| {
-                            ui.set_min_width(160.0);
-                            if vc.user_playlists.is_empty() {
-                                ui.label(
-                                    RichText::new("No playlists yet")
-                                        .size(11.5)
-                                        .color(TEXT_MUTED),
-                                );
-                            }
-                            for pl in vc.user_playlists {
-                                if ui.button(&pl.name).clicked() {
-                                    event = ViewEvent::AddToUserPlaylist {
-                                        playlist_id: pl.id,
-                                        track_path: track.path().to_path_buf(),
-                                    };
-                                    ui.close_menu();
-                                }
-                            }
-                            if !vc.user_playlists.is_empty() {
-                                ui.separator();
-                            }
-                            if ui.button("+ New playlist and add").clicked() {
-                                event = ViewEvent::CreatePlaylistWithTrack(track.path().to_path_buf());
-                                ui.close_menu();
-                            }
-                        },
-                    )
-                    .response
-                    .on_hover_text("Add this song to a playlist");
-
-                    if track.available
-                        && ui
+                    if is_liked || show_actions {
+                        if ui
                             .add(
-                                Button::new(
-                                    RichText::new("Add to Queue").size(11.5).color(TEXT_PRIMARY),
-                                )
-                                .corner_radius(CornerRadius::same(6)),
+                                ShadButton::new(if is_liked { "Unlike" } else { "Like" })
+                                    .icon(phosphor::HEART)
+                                    .variant(if is_liked {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    })
+                                    .size(ButtonSize::IconSm),
                             )
-                            .on_hover_text("Add this song to the end of the queue")
+                            .on_hover_text(if is_liked {
+                                "Remove from Liked Songs"
+                            } else {
+                                "Add to Liked Songs"
+                            })
                             .clicked()
-                    {
-                        event = ViewEvent::Enqueue(track.path().to_path_buf());
-                    }
-
-                    let (heart_rect, heart_resp) =
-                        ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-                    let heart_color = if is_liked {
-                        ACCENT
-                    } else if heart_resp.hovered() {
-                        TEXT_PRIMARY
-                    } else {
-                        TEXT_SECONDARY
-                    };
-                    paint_heart_icon(ui.painter(), heart_rect, is_liked, heart_color);
-                    if heart_resp.on_hover_text("Like song").clicked() {
-
-                        event = ViewEvent::ToggleLike(track.path().to_path_buf());
+                        {
+                            event = ViewEvent::ToggleLike(track.path().to_path_buf());
+                        }
                     }
                 });
             });

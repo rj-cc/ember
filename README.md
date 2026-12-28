@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/ember-fire-256.png" width="96" alt="Ember fire icon">
+  <img src="assets/ember-fire-256.png" width="96" alt="Ember Mega Charizard Y logo">
 </p>
 
 <h1 align="center">Ember</h1>
@@ -9,11 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="screenshots/home_new_ui.png" alt="Ember home screen" width="860">
-</p>
-
-<p align="center">
-  <img src="screenshots/queue_three_songs.png" alt="Ember playback queue" width="860">
+  <img src="screenshots/modernized/ember_final_logo.png" alt="Ember home screen with the modernized interface and Mega Charizard Y logo" width="860">
 </p>
 
 ## Description
@@ -30,7 +26,7 @@ Ember plays MP3, FLAC, WAV, M4A, AAC, OGG, and Opus files. It watches the main m
 
 Ember is a portable Windows app. Download the `.exe` and open it.
 
-1. Open the [Ember releases](https://github.com/rj-cc/ember/releases) page and download [ember.exe](https://github.com/rj-cc/ember/releases/download/v0.1.1/ember.exe).
+1. Open the [Ember releases](https://github.com/rj-cc/ember/releases) page and download [ember.exe](https://github.com/rj-cc/ember/releases/download/v0.1.2/ember.exe).
 2. Put the file in any folder you like.
 3. Double-click `ember.exe` to open Ember.
 
@@ -63,7 +59,8 @@ There is no installer and no setup wizard. To remove Ember, delete `ember.exe`.
 | Part | Used for |
 | --- | --- |
 | Rust | The application |
-| egui and eframe | The desktop window and interface |
+| egui and eframe 0.38 | The desktop window and interface |
+| shadcn-egui | Interface components and Phosphor icons |
 | Symphonia and symphonia-opus | Audio decoding |
 | cpal | Audio output |
 | Lofty | Tags and embedded artwork |

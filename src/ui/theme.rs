@@ -1,14 +1,14 @@
-use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Style, TextStyle, Vec2, Visuals};
+use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
 
 pub const BG_MAIN: Color32 = Color32::from_rgb(10, 10, 10);
 pub const BG_SIDEBAR: Color32 = Color32::from_rgb(14, 14, 14);
 pub const BG_TOPBAR: Color32 = Color32::from_rgb(14, 14, 14);
 pub const BG_PLAYER: Color32 = Color32::from_rgb(18, 18, 18);
-pub const BG_CARD: Color32 = Color32::from_rgb(24, 24, 24);
+pub const BG_CARD: Color32 = Color32::from_rgb(20, 20, 20);
 pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(33, 33, 33);
 pub const BG_INPUT: Color32 = Color32::from_rgb(26, 26, 26);
 
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(38, 38, 38);
+pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(42, 42, 42);
 
 pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 245, 245);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(163, 163, 163);
@@ -19,55 +19,56 @@ pub const ACCENT_HOVER: Color32 = Color32::from_rgb(255, 133, 43);
 pub const ACCENT_ACTIVE: Color32 = Color32::from_rgb(217, 88, 0);
 pub const ACCENT_SOFT: Color32 = Color32::from_rgb(42, 24, 12);
 
+pub const FONT_CAPTION: f32 = 12.0;
+pub const FONT_BODY: f32 = 14.0;
+pub const FONT_SECTION: f32 = 16.0;
+pub const FONT_TITLE: f32 = 24.0;
+
+pub const SPACE_XS: f32 = 4.0;
+pub const SPACE_SM: f32 = 8.0;
+pub const SPACE_MD: f32 = 12.0;
+pub const SPACE_LG: f32 = 16.0;
+pub const SPACE_XL: f32 = 24.0;
+
+pub const RADIUS_DEFAULT: f32 = 8.0;
+
+pub fn shadcn_theme() -> shadcn_egui::Theme {
+    let mut dark = shadcn_egui::Palette::dark();
+    dark.background = BG_MAIN;
+    dark.foreground = Color32::from_rgb(244, 244, 244);
+    dark.card = BG_CARD;
+    dark.card_foreground = Color32::from_rgb(244, 244, 244);
+    dark.popover = Color32::from_rgb(24, 24, 24);
+    dark.popover_foreground = Color32::from_rgb(244, 244, 244);
+    dark.primary = ACCENT;
+    dark.primary_foreground = Color32::from_rgb(16, 10, 4);
+    dark.secondary = Color32::from_rgb(28, 28, 28);
+    dark.secondary_foreground = Color32::from_rgb(236, 236, 236);
+    dark.muted = Color32::from_rgb(26, 26, 26);
+    dark.muted_foreground = Color32::from_rgb(158, 158, 158);
+    dark.accent = Color32::from_rgb(42, 26, 14);
+    dark.accent_foreground = Color32::from_rgb(255, 176, 112);
+    dark.border = BORDER_SUBTLE;
+    dark.input = Color32::from_rgb(48, 48, 48);
+    dark.ring = ACCENT;
+
+    let mut theme = shadcn_egui::Theme::new(
+        shadcn_egui::style::Style::nova(),
+        shadcn_egui::Palette::light(),
+        dark,
+        RADIUS_DEFAULT,
+    );
+    theme.icons = shadcn_egui::icons::phosphor::SLOTS;
+    theme
+}
+
+pub fn icon(ui: &mut egui::Ui, ic: shadcn_egui::Icon, size: f32, color: Color32) {
+    ui.add(shadcn_egui::components::icon::IconView::new(&ic).size(size).color(color));
+}
+
 pub fn apply_ember_theme(ctx: &egui::Context) {
-    let mut visuals = Visuals::dark();
-    visuals.dark_mode = true;
-    visuals.override_text_color = Some(TEXT_PRIMARY);
-    visuals.panel_fill = BG_MAIN;
-    visuals.window_fill = BG_CARD;
-    visuals.extreme_bg_color = BG_INPUT;
-    visuals.faint_bg_color = BG_CARD;
-    visuals.code_bg_color = BG_INPUT;
-
-    visuals.selection.bg_fill = ACCENT;
-    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::BLACK);
-
-    visuals.widgets.noninteractive.bg_fill = BG_CARD;
-    visuals.widgets.noninteractive.weak_bg_fill = BG_CARD;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
-
-    visuals.widgets.inactive.bg_fill = BG_CARD;
-    visuals.widgets.inactive.weak_bg_fill = BG_CARD;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
-
-    visuals.widgets.hovered.bg_fill = BG_CARD_HOVER;
-    visuals.widgets.hovered.weak_bg_fill = BG_CARD_HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.5_f32, TEXT_PRIMARY);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
-
-    visuals.widgets.active.bg_fill = ACCENT_ACTIVE;
-    visuals.widgets.active.weak_bg_fill = ACCENT_ACTIVE;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT_HOVER);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, Color32::BLACK);
-    visuals.widgets.active.corner_radius = CornerRadius::same(8);
-
-    let mut style = Style::default();
-    style.visuals = visuals;
-    style.spacing.item_spacing = Vec2::new(10.0, 8.0);
-    style.spacing.button_padding = Vec2::new(14.0, 8.0);
-    style.spacing.scroll.bar_width = 6.0;
-
-    style.text_styles.insert(TextStyle::Heading, FontId::proportional(24.0));
-    style.text_styles.insert(TextStyle::Body, FontId::proportional(14.0));
-    style.text_styles.insert(TextStyle::Button, FontId::proportional(14.0));
-    style.text_styles.insert(TextStyle::Small, FontId::proportional(12.0));
-
-    ctx.set_style(style);
+    ctx.set_theme(egui::Theme::Dark);
+    shadcn_theme().apply(ctx);
 }
 
 /// Flame outline in a 0..100 box (same silhouette as the Windows exe icon).
@@ -607,4 +608,37 @@ pub fn window_icon() -> Option<egui::IconData> {
         width,
         height,
     })
+}
+
+/// Draws the approved Ember Mega Charizard Y logo texture, cached in egui context memory.
+pub fn draw_ember_logo(ui: &mut egui::Ui, rect: Rect) {
+    let logo_id = ui.scope_id().with("ember-brand-logo-tex");
+    let tex = ui
+        .ctx()
+        .data(|d| d.get_temp::<egui::TextureHandle>(logo_id))
+        .unwrap_or_else(|| {
+            let bytes = include_bytes!("../../assets/ember-fire-256.png");
+            let handle = match image::load_from_memory(bytes) {
+                Ok(img) => {
+                    let rgba = img.to_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                    ui.ctx()
+                        .load_texture("ember-brand-logo", color, egui::TextureOptions::LINEAR)
+                }
+                Err(_) => ui.ctx().load_texture(
+                    "ember-brand-logo",
+                    egui::ColorImage::new([1, 1], vec![Color32::TRANSPARENT]),
+                    egui::TextureOptions::LINEAR,
+                ),
+            };
+            ui.ctx().data_mut(|d| d.insert_temp(logo_id, handle.clone()));
+            handle
+        });
+    ui.painter().image(
+        tex.id(),
+        rect,
+        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
 }

@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
+use shadcn_egui::components::button::{Button as ShadButton, ButtonSize, ButtonVariant};
+use shadcn_egui::components::dialog::{self as shadcn_dialog, Dialog};
+use shadcn_egui::icons::phosphor;
 
 use crate::audio::mixer::MixerEvent;
 use crate::audio::AudioEngine;
@@ -57,6 +60,7 @@ pub struct EmberApp {
     creating_playlist: bool,
     new_playlist_draft: String,
     rename_playlist_draft: String,
+    pending_delete_playlist: Option<(i64, String)>,
     textures: HashMap<PathBuf, TextureHandle>,
     ui_error: Option<String>,
     last_position_save: Instant,
@@ -136,6 +140,7 @@ impl EmberApp {
             creating_playlist: false,
             new_playlist_draft: String::new(),
             rename_playlist_draft: String::new(),
+            pending_delete_playlist: None,
             textures: HashMap::new(),
             ui_error: None,
             last_position_save: Instant::now(),
@@ -322,7 +327,7 @@ impl EmberApp {
             i.raw
                 .dropped_files
                 .iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
                 .collect()
         });
         if let Some(path) = dropped.into_iter().next() {
@@ -335,9 +340,25 @@ impl EmberApp {
             }
         }
 
-        if !ctx.wants_keyboard_input() {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.pending_delete_playlist.is_some() {
+                self.pending_delete_playlist = None;
+                return;
+            }
+            if !self.search_query.is_empty() {
+                self.search_query.clear();
+                return;
+            }
+        }
+
+        if self.pending_delete_playlist.is_some() {
+            return;
+        }
+
+        if !ctx.egui_wants_keyboard_input() {
             let mut go_next = false;
             let mut go_prev = false;
+            let mut nav_target: Option<NavPage> = None;
             ctx.input(|i| {
                 if i.key_pressed(egui::Key::Space) {
                     self.engine.toggle_play_pause();
@@ -357,7 +378,19 @@ impl EmberApp {
                 if i.key_pressed(egui::Key::P) {
                     go_prev = true;
                 }
+                if i.modifiers.alt {
+                    if i.key_pressed(egui::Key::Num1) { nav_target = Some(NavPage::Home); }
+                    if i.key_pressed(egui::Key::Num2) { nav_target = Some(NavPage::Explore); }
+                    if i.key_pressed(egui::Key::Num3) { nav_target = Some(NavPage::Library); }
+                    if i.key_pressed(egui::Key::Num4) { nav_target = Some(NavPage::Liked); }
+                    if i.key_pressed(egui::Key::Num5) { nav_target = Some(NavPage::History); }
+                    if i.key_pressed(egui::Key::Num6) { nav_target = Some(NavPage::Queue); }
+                    if i.key_pressed(egui::Key::Num7) { nav_target = Some(NavPage::Settings); }
+                }
             });
+            if let Some(page) = nav_target {
+                self.active_page = page;
+            }
             if go_next {
                 self.handle_next();
             }
@@ -377,7 +410,9 @@ fn decode_texture(ctx: &egui::Context, id: &str, bytes: &[u8]) -> Option<Texture
 }
 
 impl eframe::App for EmberApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         // 1. Poll filesystem watcher for automatic rescan
         if let Some(watcher) = &mut self.watcher {
             if watcher.poll_needs_rescan(Duration::from_millis(350)) {
@@ -434,7 +469,7 @@ impl eframe::App for EmberApp {
             .unwrap_or(false);
 
         let bar_action = player_bar::show_player_bar(
-            ctx,
+            ui,
             &self.engine,
             &snap,
             &self.settings,
@@ -443,7 +478,7 @@ impl eframe::App for EmberApp {
         );
 
         let side_action = sidebar::show_sidebar(
-            ctx,
+            ui,
             &mut self.active_page,
             &self.library.folder_playlists,
             &self.user_playlists,
@@ -454,7 +489,7 @@ impl eframe::App for EmberApp {
         );
 
         let top_action = topbar::show_topbar(
-            ctx,
+            ui,
             &mut self.search_query,
             self.library.root_dir.as_deref(),
         );
@@ -472,7 +507,7 @@ impl eframe::App for EmberApp {
             textures: &self.textures,
         };
         let view_event = views::show_main_content(
-            ctx,
+            ui,
             &vc,
             &mut self.settings,
             &mut self.rename_playlist_draft,
@@ -622,14 +657,13 @@ impl eframe::App for EmberApp {
                 }
             }
             ViewEvent::DeleteUserPlaylist(playlist_id) => {
-                if let Some(db) = &self.db {
-                    if db.delete_playlist(playlist_id).is_ok() {
-                        if let Ok(pls) = db.load_playlists() {
-                            self.user_playlists = pls;
-                        }
-                        self.active_page = NavPage::Library;
-                    }
-                }
+                let name = self
+                    .user_playlists
+                    .iter()
+                    .find(|p| p.id == playlist_id)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| "this playlist".to_string());
+                self.pending_delete_playlist = Some((playlist_id, name));
             }
             ViewEvent::QueueJump(idx) => {
                 if idx < self.queue.items.len() {
@@ -692,6 +726,56 @@ impl eframe::App for EmberApp {
             ViewEvent::SettingsChanged => {
                 self.apply_engine_settings();
                 self.save_settings();
+            }
+        }
+
+        if let Some((playlist_id, playlist_name)) = self.pending_delete_playlist.clone() {
+            let mut open = true;
+            let mut confirm_delete = false;
+            let mut cancel_delete = false;
+            let desc = format!(
+                "Delete \"{playlist_name}\"? Your local audio files will not be deleted."
+            );
+            Dialog::new("ember-confirm-delete-playlist", "Delete playlist?")
+                .description(&desc)
+                .width(380.0)
+                .show(ctx, &mut open, |ui| {
+                    shadcn_dialog::footer(ui, |ui| {
+                        if ui
+                            .add(
+                                ShadButton::new("Cancel")
+                                    .variant(ButtonVariant::Outline)
+                                    .size(ButtonSize::Sm),
+                            )
+                            .clicked()
+                        {
+                            cancel_delete = true;
+                        }
+                        if ui
+                            .add(
+                                ShadButton::new("Delete")
+                                    .icon(phosphor::TRASH)
+                                    .variant(ButtonVariant::Destructive)
+                                    .size(ButtonSize::Sm),
+                            )
+                            .clicked()
+                        {
+                            confirm_delete = true;
+                        }
+                    });
+                });
+            if confirm_delete {
+                if let Some(db) = &self.db {
+                    if db.delete_playlist(playlist_id).is_ok() {
+                        if let Ok(pls) = db.load_playlists() {
+                            self.user_playlists = pls;
+                        }
+                        self.active_page = NavPage::Library;
+                    }
+                }
+                self.pending_delete_playlist = None;
+            } else if cancel_delete || !open {
+                self.pending_delete_playlist = None;
             }
         }
 
