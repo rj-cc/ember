@@ -86,7 +86,7 @@ The Ubuntu Font Licence and the SIL Open Font License apply to those font files.
 
 ## shadcn-egui, Phosphor icons, and the Inter font
 
-Ember 0.1.2 uses `shadcn-egui` 0.12.0 for interface components, with the `icons-phosphor` feature enabled.
+Ember 0.1.3 uses `shadcn-egui` 0.12.0 for interface components, with the `icons-phosphor` feature enabled.
 
 | Crate | Version | Declared license | What it provides |
 | --- | --- | --- | --- |

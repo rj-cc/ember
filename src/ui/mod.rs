@@ -779,6 +779,7 @@ impl eframe::App for EmberApp {
             }
         }
 
+        theme::apply_click_cursor(ctx);
         ctx.request_repaint_after(Duration::from_millis(if snap.is_playing { 50 } else { 250 }));
     }
 
@@ -788,5 +789,193 @@ impl eframe::App for EmberApp {
         self.settings.muted = snap.muted;
         self.settings.playback_position_secs = snap.position_secs;
         self.save_queue_and_settings();
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+    use egui::{CursorIcon, Pos2, Rect, Vec2};
+
+    struct Harness {
+        ctx: egui::Context,
+        time: f64,
+        engine: crate::audio::AudioEngine,
+        snap: crate::audio::PlaybackSnapshot,
+        active: NavPage,
+        query: String,
+        draft: String,
+        creating: bool,
+        like: bool,
+        next: bool,
+        width: f32,
+    }
+
+    impl Harness {
+        fn new(width: f32) -> Self {
+            let ctx = egui::Context::default();
+            theme::apply_ember_theme(&ctx);
+            let engine = crate::audio::AudioEngine::new_virtual();
+            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("demo_music/Midnight Signal.mp3");
+            let mut snap = engine.snapshot();
+            snap.track = Some(crate::metadata::TrackMetadata::from_path(&path).unwrap());
+            Self {
+                ctx, time: 0.0, engine, snap, active: NavPage::Home,
+                query: "Search text".into(), draft: "Playlist text".into(),
+                creating: true, like: false, next: false, width,
+            }
+        }
+
+        fn frame(&mut self, dt: f64, events: Vec<egui::Event>) -> egui::FullOutput {
+            self.time += dt;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 640.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let out = self.ctx.run_ui(input, |ui| {
+                let action = player_bar::show_player_bar(
+                    ui, &self.engine, &self.snap, &Default::default(), false, None,
+                );
+                self.like |= action.toggle_like;
+                self.next |= action.next_clicked;
+                let playlists = [crate::db::UserPlaylist {
+                    id: 1, name: "My Playlist".into(), track_paths: vec![],
+                }];
+                sidebar::show_sidebar(
+                    ui, &mut self.active, &[], &playlists, 0, 1,
+                    &mut self.creating, &mut self.draft,
+                );
+                topbar::show_topbar(ui, &mut self.query, None);
+                theme::apply_click_cursor(ui.ctx());
+            });
+            out
+        }
+
+        fn settle(&mut self) -> Vec<TextItem> {
+            let mut result=Vec::new();
+            for _ in 0..3 {
+                let out=self.frame(0.02,vec![]);
+                result=texts(&out);
+                out.drop_without_applying_deltas();
+            }
+            result
+        }
+
+        fn hover(&mut self, pos: Pos2) -> CursorIcon {
+            let mut cursor=CursorIcon::Default;
+            for _ in 0..3 {
+                let out=self.frame(0.02,vec![egui::Event::PointerMoved(pos)]);
+                cursor=out.platform_output.cursor_icon;
+                out.drop_without_applying_deltas();
+            }
+            cursor
+        }
+
+        fn click(&mut self,pos:Pos2) {
+            self.hover(pos);
+            for pressed in [true,false] {
+                self.frame(0.02,vec![egui::Event::PointerButton {
+                    pos,button:egui::PointerButton::Primary,pressed,
+                    modifiers:Default::default()
+                }]).drop_without_applying_deltas();
+            }
+        }
+    }
+
+    #[derive(Clone,Debug)]
+    struct TextItem { text:String, pos:Pos2, size:Vec2, clip:Rect }
+
+    impl TextItem {
+        fn center(&self)->Pos2 { self.pos+self.size*0.5 }
+    }
+
+    fn texts(out:&egui::FullOutput)->Vec<TextItem> {
+        out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t)=>Some(TextItem {
+                text:t.galley.job.text.clone(),pos:t.pos,size:t.galley.size(),clip:s.clip_rect
+            }),
+            _=>None
+        }).collect()
+    }
+
+    fn find<'a>(items:&'a [TextItem],text:&str)->&'a TextItem {
+        items.iter().find(|t|t.text==text).unwrap_or_else(||panic!("missing text {text}: {items:?}"))
+    }
+
+    #[test]
+    fn navigation_clicks_and_cursors_preserve_text_input() {
+        let mut h=Harness::new(1100.0);
+        let items=h.settle();
+        for label in ["Home","Explore","Library","My Playlist"] {
+            assert_eq!(h.hover(find(&items,label).center()),CursorIcon::PointingHand,"{label}");
+        }
+        h.click(find(&items,"Explore").center());
+        assert_eq!(h.active,NavPage::Explore);
+        h.click(find(&items,"My Playlist").center());
+        assert_eq!(h.active,NavPage::UserPlaylist(1));
+        let library=find(&items,"Library").center();
+        h.click(Pos2::new(200.0,library.y));
+        assert_eq!(h.active,NavPage::Library);
+
+        assert_eq!(h.hover(find(&items,"Home").center()),CursorIcon::PointingHand);
+        assert_eq!(h.hover(find(&items,"Search text").center()),CursorIcon::Text);
+        assert_eq!(h.hover(find(&items,"Playlist text").center()),CursorIcon::Text);
+        assert_eq!(h.hover(find(&items,"PLAYLISTS").center()),CursorIcon::Default);
+        assert_eq!(h.hover(Pos2::new(h.width*0.5,h.snap_center_y())),CursorIcon::PointingHand);
+
+        h.snap.track=None;
+        h.settle();
+        assert_ne!(h.hover(Pos2::new(h.width*0.5,h.snap_center_y())),CursorIcon::PointingHand);
+    }
+
+    impl Harness {
+        fn snap_center_y(&self)->f32 { 640.0-36.0 }
+    }
+
+    #[test]
+    fn rendered_ticker_is_clipped_and_resets_for_new_tracks() {
+        for width in [760.0,1100.0,1600.0] {
+            let mut h=Harness::new(width);
+            h.snap.track.as_mut().unwrap().title="Blue".into();
+            h.snap.track.as_mut().unwrap().artist="Artist".into();
+            let initial=h.settle();
+            let start=find(&initial,"Blue").pos;
+            let out=h.frame(3.0,vec![]);
+            let later=texts(&out);
+            out.drop_without_applying_deltas();
+            assert_eq!(find(&later,"Blue").pos,start);
+            // Allow initial layout passes to finish before checking idle repaints.
+            let out=h.frame(0.5,vec![]);
+            let idle=out.viewport_output.values().map(|v|v.repaint_delay).min().unwrap();
+            out.drop_without_applying_deltas();
+            assert_eq!(idle,std::time::Duration::MAX);
+
+            let long="Top of the World Carpenters ヴァイオリンで弾いてみた【Violin Covered by AiVIOLIN】";
+            h.snap.track.as_mut().unwrap().title=long.into();
+            h.snap.track.as_mut().unwrap().path=PathBuf::from("first.mp3");
+            let out=h.frame(0.02,vec![]);
+            let first=texts(&out);out.drop_without_applying_deltas();
+            let title=find(&first,long);
+            assert_eq!(title.pos.x,start.x);
+            assert!(title.clip.width()<title.size.x);
+
+            let out=h.frame(1.0,vec![]);
+            let paused=texts(&out);out.drop_without_applying_deltas();
+            assert_eq!(find(&paused,long).pos.x,start.x);
+
+            let out=h.frame(2.5,vec![]);
+            let moving=texts(&out);out.drop_without_applying_deltas();
+            assert!((find(&moving,long).pos.x-(start.x-70.0)).abs()<0.1);
+
+            h.snap.track.as_mut().unwrap().path=PathBuf::from("second.mp3");
+            let out=h.frame(0.1,vec![]);
+            let reset=texts(&out);out.drop_without_applying_deltas();
+            assert_eq!(find(&reset,long).pos.x,start.x);
+
+            let time=moving.iter().find(|t|t.text.contains(" / ")).unwrap();
+            assert!((time.center().x-width*0.5).abs()<=1.0);
+        }
     }
 }

@@ -69,6 +69,36 @@ pub fn icon(ui: &mut egui::Ui, ic: shadcn_egui::Icon, size: f32, color: Color32)
 pub fn apply_ember_theme(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     shadcn_theme().apply(ctx);
+    ctx.all_styles_mut(|style| {
+        style.interaction.selectable_labels = false;
+        style.visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
+    });
+}
+
+/// Give enabled clickable widgets a hand cursor while preserving text-entry,
+/// dragging, and resizing cursors chosen by the widgets themselves.
+pub fn apply_click_cursor(ctx: &egui::Context) {
+    if ctx.output(|o| o.cursor_icon) != egui::CursorIcon::Default {
+        return;
+    }
+    let Some(pointer) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let hit = ctx.viewport(|v| v.hits.click);
+    if let Some(hit) = hit {
+        // Prefer the widget's state in the current frame, for example after a
+        // button becomes disabled or disappears.
+        let current = ctx.viewport(|v| v.this_pass.widgets.get(hit.id).copied());
+        if let Some(widget) = current {
+            if widget.enabled
+                && widget.visible
+                && widget.sense.senses_click()
+                && widget.interact_rect.contains(pointer)
+            {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        }
+    }
 }
 
 /// Flame outline in a 0..100 box (same silhouette as the Windows exe icon).

@@ -275,6 +275,7 @@ fn sidebar_nav_row(
 
     let inner = rect.shrink2(Vec2::new(10.0, 0.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        ui.style_mut().interaction.selectable_labels = false;
         ui.horizontal_centered(|ui| {
             icon(ui, ic, 16.0, icon_color);
             ui.add_space(SPACE_SM);
@@ -284,23 +285,30 @@ fn sidebar_nav_row(
             if is_active {
                 rt = rt.strong();
             }
-            ui.label(rt);
+            ui.add(egui::Label::new(rt).selectable(false));
             if let Some(c) = count {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(c.to_string())
-                            .size(FONT_CAPTION)
-                            .color(if is_active { ACCENT } else { TEXT_MUTED }),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(c.to_string())
+                                .size(FONT_CAPTION)
+                                .color(if is_active { ACCENT } else { TEXT_MUTED }),
+                        )
+                        .selectable(false),
                     );
                 });
             }
         });
     });
 
-    if resp.hovered() {
+    let row = ui.interact(rect, resp.id, Sense::click());
+    resp.clone().widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), is_active, label)
+    });
+    if row.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if resp.clicked() {
+    if row.clicked() || resp.clicked() {
         *active = target;
     }
 }
